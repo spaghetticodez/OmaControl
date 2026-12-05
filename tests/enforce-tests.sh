@@ -99,7 +99,8 @@ SELF_DIR="$ROOT/backend"
 . "$ROOT/backend/protected.sh"
 for n in Hyprland quickshell pipewire wireplumber systemd systemd-logind \
   xdg-desktop-por hyprlock dbus-broker-lau gnome-keyring-d \
-  start-hyprland omarchy-launch- omarchy-system- omarchy-hyprlan omarchy-update; do
+  start-hyprland omarchy-launch- omarchy-system- omarchy-hyprlan omarchy-update \
+  waitpid; do
   if is_protected "$n"; then ok "protected: $n"; else fail "protected: $n"; fi
 done
 for n in firefox omc-blocktest brave; do

@@ -23,6 +23,10 @@ uwsm-*
 start-hyprland
 wayland-*
 omarchy-*
+# uwsm binds the session to the login process with util-linux waitpid
+# (wayland-session-bindpid@.service); when it exits, for any reason,
+# uwsm stops the whole graphical session.
+waitpid
 
 # compositor, shell, lock and idle
 Hyprland
