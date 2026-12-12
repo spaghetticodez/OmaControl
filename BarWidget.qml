@@ -2,6 +2,7 @@ import QtQuick
 import Quickshell
 import Quickshell.Io
 import qs.Commons
+import qs.Commons as Commons
 import qs.Ui
 import "Model.js" as Model
 
@@ -499,6 +500,10 @@ BarWidget {
 
   // ---- Right-click context menu
 
+  // The host injects the scoped bar after loading the widget. Even a hidden
+  // popup evaluates its color bindings before the bar is available.
+  readonly property color barFg: root.bar ? root.bar.foreground : Commons.Color.foreground
+
   PopupCard {
     id: contextMenu
     anchorItem: button
@@ -530,7 +535,7 @@ BarWidget {
         Rectangle {
           anchors.fill: parent
           radius: 12
-          color: itemHover.containsMouse ? Qt.darker(root.bar.foreground, 1.3) : "transparent"
+          color: itemHover.containsMouse ? Qt.darker(root.barFg, 1.3) : "transparent"
           opacity: itemHover.containsMouse ? 0.3 : 0
         }
 
@@ -541,7 +546,7 @@ BarWidget {
 
           Text {
             text: item.glyph
-            color: root.bar.foreground
+            color: root.barFg
             font.family: root.bar ? root.bar.fontFamily : Style.font.family
             font.pixelSize: Style.font.caption
             width: Style.space(16)
@@ -549,7 +554,7 @@ BarWidget {
           }
           Text {
             text: item.label
-            color: root.bar.foreground
+            color: root.barFg
             font.family: root.bar ? root.bar.fontFamily : Style.font.family
             font.pixelSize: Style.font.bodySmall
             anchors.verticalCenter: parent.verticalCenter
@@ -570,7 +575,7 @@ BarWidget {
 
       Text {
         text: "OmaControl"
-        color: Qt.darker(root.bar.foreground, 1.4)
+        color: Qt.darker(root.barFg, 1.4)
         font.family: root.bar ? root.bar.fontFamily : Style.font.family
         font.pixelSize: Style.font.caption
         font.bold: true
