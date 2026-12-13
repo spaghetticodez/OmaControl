@@ -59,10 +59,12 @@ path, name, on = sys.argv[1], sys.argv[2], sys.argv[3] == "on"
 try:
     with open(path) as f:
         data = json.load(f)
-except Exception:
+except FileNotFoundError:
     data = {"rules": []}
-if not isinstance(data, dict) or "rules" not in data:
-    data = {"rules": []}
+except (OSError, ValueError):
+    sys.exit("cannot read rules file")
+if not isinstance(data, dict) or not isinstance(data.get("rules"), list):
+    sys.exit("invalid rules document")
 rules = [r for r in data["rules"] if not (r.get("kind") == "app" and r.get("pattern") == name)]
 if on:
     rules.append({"kind": "app", "pattern": name, "name": name, "action": "disable", "enabled": True})
@@ -114,13 +116,13 @@ case "$ACTION" in
     log_event "user_priority" "Priority drop applied to $NAME"
     ;;
   disable)
-    rules_set_state on
+    rules_set_state on || exit 1
     PIDS=$(sh "$(dirname "$0")/match-pids.sh" "$NAME")
     [ -n "$PIDS" ] && kill -KILL $PIDS 2>/dev/null
     log_event "user_disable" "Disabled $NAME (blocked from launching)"
     ;;
   enable)
-    rules_set_state off
+    rules_set_state off || exit 1
     log_event "user_enable" "Re-enabled $NAME"
     ;;
   *)

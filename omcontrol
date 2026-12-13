@@ -376,15 +376,15 @@ do_alert_prefs() {
 }
 
 do_rules() {
-  local rules="${OMCONTROL_RULES:-$HOME/.local/share/omcontrol/rules.json}"
+  local rules="${OMCONTROL_RULES:-$OMCONTROL_DATA_DIR/rules.json}"
   local sub="${1:-ls}"
   if [ "$sub" = "add" ] || [ "$sub" = "rm" ]; then
     local name="${2:-}"
     [ -n "$name" ] || { echo "usage: omcontrol rules add|rm <name>" >&2; exit 1; }
-    local on=off
-    [ "$sub" = "add" ] && on=on
-    "$SNIPS_DIR/backend/app-action.sh" "$([ "$on" = "on" ] && echo disable || echo enable)" "$name" >/dev/null 2>&1
-    echo "rules: $name -> $([ "$on" = "on" ] && echo disabled || echo enabled)"
+    local action=enable
+    [ "$sub" = "add" ] && action=disable
+    "$SNIPS_DIR/backend/app-action.sh" "$action" "$name" >/dev/null || return $?
+    echo "rules: $name -> ${action}d"
     exit 0
   fi
   if [ ! -f "$rules" ]; then

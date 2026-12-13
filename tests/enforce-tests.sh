@@ -145,6 +145,33 @@ else
   ok "app-action disable: no rule written for a protected name"
 fi
 
+# The CLI and enforcer must use the same isolated store as app-action.
+(
+  unset OMCONTROL_RULES
+  export HOME="$T" OMCONTROL_DATA_DIR="$AA" OMCONTROL_DB="$AA/history.db" OMCONTROL_RUN_DIR="$AA/run"
+  printf '%s\n' '{"rules":[{"kind":"app","pattern":"agetty","action":"disable","enabled":true}]}' >"$AA/rules.json"
+  "$ROOT/omcontrol" rules list | grep -q agetty &&
+    run_interp "$ENFORCE" --dry-run | grep -q 'protected session process'
+)
+check_eq "rules: list and enforce default to the data directory" 0 "$?"
+rules_cli() {
+  HOME="$T" OMCONTROL_DATA_DIR="$AA" OMCONTROL_RULES="$AA/rules.json" OMCONTROL_DB="$AA/history.db" \
+    "$ROOT/omcontrol" rules "$@" >"$T/cli.out" 2>"$T/cli.err"
+}
+rules_cli add agetty
+check_eq "rules: propagate protected refusal" 2 "$?"
+check_run "rules: no false success" test ! -s "$T/cli.out"
+check_run "rules: refusal on stderr" grep -q refused "$T/cli.err"
+check_run "rules: removal still allowed" rules_cli rm agetty
+printf '{broken' >"$AA/rules.json"
+rules_cli rm agetty
+check_eq "rules: fail on unreadable document" 1 "$?"
+check_eq "rules: preserve malformed data" '{broken' "$(cat "$AA/rules.json")"
+printf '{"rules":[]}' >"$AA/rules.json"
+mkdir "$AA/rules.json.tmp"
+rules_cli rm agetty
+check_eq "rules: propagate failed write" 1 "$?"
+
 # --- kill-on-launch (--apps, as the bar runs it every tick) ------------------
 # A throwaway process under a unique name is the only possible target.
 spawn_named "$T/omc-blocktest"
@@ -182,5 +209,100 @@ fi
 echo '{"rules":[{"kind":"app","action":"disable","pattern":"x","enabled":false}]}' >"$T/off.json"
 check_eq "enforce --apps: nothing enabled, empty result" '{"killed":[],"errors":[]}' \
   "$(OMCONTROL_DATA_DIR="$T/odata" OMCONTROL_RULES="$T/off.json" HOME="$T" sh "$ENFORCE" --apps 2>/dev/null)"
+
+# Full runs use a private backend copy: only its bootstrap sees the stub.
+# No session locators, no real home or user unit directories.
+S="$T/services"
+mkdir -p "$S/bin" "$S/data" "$S/run" || exit 1
+mkdir "$S/backend" && cp -R "$ROOT/backend/." "$S/backend/" || exit 1
+printf '\nexport PATH="$HOME/bin:/usr/bin:/bin"\n' >>"$S/backend/bootstrap.sh" || exit 1
+cat >"$S/bin/systemctl" <<'STUB'
+#!/bin/sh
+[ "$1" = --user ] || exit 90
+for unit in "$@"; do :; done
+printf '%s %s\n' "$2" "$unit" >>"$HOME/calls"
+case "$2" in
+  is-active)
+    [ "$unit" != unknown.service ] || exit 1
+    if [ "$unit" = idle.service ]; then echo inactive; exit 3; fi
+    echo active
+    ;;
+  show)
+    if [ "$unit" = external.service ] || [ -e "$HOME/$unit" ]; then echo masked; else echo loaded; fi
+    ;;
+  mask) [ "$unit" != failed.service ] || exit 1; touch "$HOME/$unit" ;;
+  stop) [ "$unit" != partial.service ] ;;
+  unmask) [ ! -e "$HOME/busy" ] || exit 1; rm -f "$HOME/$unit" ;;
+  start|restart) exit 0 ;;
+  *) exit 91 ;;
+esac
+STUB
+chmod 700 "$S/bin/systemctl" || exit 1
+services() {
+  : >"$S/calls"
+  HOME="$S" OMCONTROL_DATA_DIR="$S/data" OMCONTROL_RULES="$S/rules.json" OMCONTROL_DB="$S/data/history.db" \
+    OMCONTROL_RUN_DIR="$S/run" run_interp "$S/backend/enforce.sh" "$@" >"$S/out"
+}
+tracked="$S/data/masked_services"
+cat >"$S/rules.json" <<'EOF'
+{"rules":[
+  {"kind":"service","pattern":"first.service","action":"disable","enabled":true},
+  {"kind":"service","pattern":"failed.service","action":"disable","enabled":true},
+  {"kind":"service","pattern":"partial.service","action":"disable","enabled":true},
+  {"kind":"service","pattern":"external.service","action":"disable","enabled":true}
+]}
+EOF
+services
+check_eq "services: first run tracks owned masks even when stop fails" 'first.service
+partial.service' "$(sort "$tracked" 2>/dev/null)"
+python3 - "$S" <<'PY'
+import json, pathlib, sys
+s = pathlib.Path(sys.argv[1])
+out = json.loads((s/'out').read_text())
+assert [r['unit'] for r in out['killed']] == ['first.service'], out
+assert {'failed.service', 'partial.service'} <= {r['unit'] for r in out['errors']}
+calls = (s/'calls').read_text()
+assert 'stop failed.service' not in calls and 'mask external.service' not in calls
+PY
+check_eq "services: no false success, no stop after failed mask or adoption of external masks" 0 "$?"
+printf 'first.service\npartial.service\n' >"$tracked"
+printf '{broken' >"$S/rules.json"
+services
+check_run "services: malformed rules do not release masks" test ! -s "$S/calls"
+printf '{"rules":[{"kind":"service","pattern":"first.service","enabled":true}]}' >"$S/rules.json"
+services
+check_run "services: incomplete enabled rule cannot release masks" test ! -s "$S/calls"
+printf '{"rules":[]}' >"$S/rules.json"
+services --apps
+check_run "services: app tick ignores existing tracker" test ! -s "$S/calls"
+services --dry-run
+check_run "services: preview never releases masks" test ! -s "$S/calls"
+touch "$S/busy"
+services
+check_eq "services: failed unmask retained for retry" 'first.service
+partial.service' "$(sort "$tracked")"
+check_eq "services: no restart after failed unmask" 0 "$(grep -Ec '^(start|restart) ' "$S/calls")"
+rm -f "$S/busy"
+services
+check_eq "services: retry removes both masks" 2 "$(grep -c '^unmask ' "$S/calls")"
+check_run "services: success clears tracking" test ! -s "$tracked"
+printf '{"rules":[{"kind":"service","pattern":"idle.service","action":"disable","enabled":true}]}' >"$S/rules.json"
+services
+services
+check_eq "services: no duplicate mask" 0 "$(grep -c '^mask ' "$S/calls")"
+printf '{"rules":[]}' >"$S/rules.json"
+services
+check_eq "services: unmask without starting previously idle unit" 'unmask idle.service' "$(grep -E '^(start|restart|unmask) ' "$S/calls")"
+printf 'stale.service\n' >"$tracked"
+services
+check_eq "services: stale tracker cannot start an externally unmasked unit" 0 "$(grep -Ec '^(start|restart|unmask) ' "$S/calls")"
+check_run "services: retire stale ownership" test ! -s "$tracked"
+printf '{"rules":[{"kind":"service","pattern":"unknown.service","action":"disable","enabled":true}]}' >"$S/rules.json"
+services
+check_eq "services: never mask or stop when current activity is unknown" 0 "$(grep -Ec '^(mask|stop) ' "$S/calls")"
+printf '{"rules":[]}' >"$S/rules.json"
+printf 'wireplumber.service\n--bad.service\n' >"$tracked"
+services
+check_run "services: never act on protected or invalid tracker entries" test ! -s "$S/calls"
 
 finish
