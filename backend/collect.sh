@@ -658,14 +658,16 @@ PROCS=$(awk '
   FILENAME == swapmap { swap[$1]=$2; next }
   FILENAME == ratemap { rate[$1]=$2; next }
   {
-    gsub(/[<>\x00-\x1F\x7F"\\]/, " ", $4)
+    # proc-sample.py emits "pid cpu mem comm"; comm may contain spaces.
+    name = substr($0, length($1 $2 $3) + 4)
+    gsub(/[<>\x00-\x1F\x7F"\\]/, " ", name)
     c = (ncores > 0) ? $2 / ncores : $2
     g = ($1 in gpu) ? gpu[$1] : 0
     gpct = (g > 0 && gpu_total > 0) ? g * 100 / gpu_total : 0
     swm = ($1 in swap) ? swap[$1] / 1024 : 0
     ior = ($1 in rate) ? rate[$1] : 0
     printf "%s{\"pid\":%s,\"cpu\":%.2f,\"mem\":%s,\"swap\":%.1f,\"io_kbs\":%.1f,\"gpu_mem\":%.0f,\"gpu\":%.1f,\"name\":\"%s\"}",
-      sep, $1, c, $3, swm, ior, g, gpct, $4
+      sep, $1, c, $3, swm, ior, g, gpct, name
     sep = ","
   }' gpumap="$GPU_PROC_MAP" swapmap="$PROC_SWAP" ratemap="$PROC_IO_RATE" \
   gpu_total="$GPU_MEM_TOTAL" ncores="$NCORES" "$GPU_PROC_MAP" "$PROC_SWAP" "$PROC_IO_RATE" "$PS_FILE")
@@ -769,7 +771,7 @@ PY
   )
   PROC_JSON_SQL=$(echo "$PROC_JSON" | sed "s/'/''/g")
   sqlite3 -cmd ".timeout 1500" "$DB" "INSERT OR REPLACE INTO proc_history VALUES ($PROC_TS, '$PROC_JSON_SQL');" 2>/dev/null
-  awk '{print $1, $4}' "$PS_FILE" | OMCONTROL_DB="$DB" python3 "$SELF_DIR/app-meta.py" 2>/dev/null
+  awk '{print $1, substr($0, length($1 $2 $3) + 4)}' "$PS_FILE" | OMCONTROL_DB="$DB" python3 "$SELF_DIR/app-meta.py" 2>/dev/null
   # App-exit events: names in last minute's snapshot that are gone now
   # (only "real" apps: resolved to a package/core, never ephemeral shells
   # or churning kernel worker threads).
@@ -878,7 +880,11 @@ PY
   sort -u "$SEEN_FILE" | tail -4000 >"$DATA_DIR/.seen.$$" && mv "$DATA_DIR/.seen.$$" "$SEEN_FILE"
 fi
 
-RECENT_APPS=$(tail -5 "$NEWAPPS_LOG" | awk '{gsub(/["\\]/, " ", $2); printf "%s{\"name\":\"%s\",\"ts\":%s}", sep, $2, $1; sep = ","}')
+RECENT_APPS=$(tail -5 "$NEWAPPS_LOG" | awk '$1 ~ /^[0-9]+$/ && NF > 1 {
+  name = substr($0, length($1) + 2)
+  gsub(/[[:cntrl:]"\\]/, " ", name)
+  printf "%s{\"name\":\"%s\",\"ts\":%s}", sep, name, $1; sep = ","
+}')
 [ -n "$RECENT_APPS" ] && RECENT_APPS="[$RECENT_APPS]" || RECENT_APPS="[]"
 
 # --- Active alert thresholds (profile + resolved limits), fed to the bar the
