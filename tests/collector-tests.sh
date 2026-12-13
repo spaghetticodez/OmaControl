@@ -194,6 +194,23 @@ else
   fail "collect: wrote to the isolated data directory only"
 fi
 
+# No live cache: fall back to the snapshot and group only attributed rates.
+OMCONTROL_RUN_DIR="$T/other-run"
+sqlite3 "$OMCONTROL_DB" <<'SQL'
+INSERT OR REPLACE INTO proc_history VALUES (strftime('%s','now'),
+'[{"pid":1,"name":"Demo","nr":2,"nt":4},{"pid":2,"name":"demo","nr":7,"nt":1},{"pid":3,"name":"Idle","nr":0,"nt":0},{"pid":4,"name":"Unknown"}]');
+SQL
+run_interp "$ROOT/backend/sample-json.sh" >"$T/apps.json"
+python3 - "$T/apps.json" <<'PY'
+import json, sys
+apps = {a['name']: a for a in json.load(open(sys.argv[1]))['apps']}
+assert (apps['Demo'].get('nr'), apps['Demo'].get('nt')) == (9, 5)
+assert apps['Idle']['nr'] == apps['Idle']['nt'] == 0
+assert 'nr' not in apps['Unknown'] and 'nt' not in apps['Unknown']
+PY
+check_eq "apps: sum RX and TX by name, distinguish unknown from idle" 0 "$?"
+OMCONTROL_RUN_DIR="$T/run"
+
 # Event details must not borrow a sample outside the five-minute window.
 q "$OMCONTROL_DB" "INSERT INTO metrics (ts, cpu_pct) VALUES (1000,10),(1300,99);"
 context_cpu() {

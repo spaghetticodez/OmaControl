@@ -27,4 +27,32 @@ check_run "events: menu and details both pass the full row to markEventRead" \
        /if \(!ev.read\) root.markEventRead\(ev\)/ { details = 1 }
        END { exit !(menu && handler && details) }' "$window"
 
+check_run "NET: process and app rows never substitute host traffic" \
+  awk '/id: arNet$/ { app = 1 }
+       app && /text: .*ar.app/ { own = 1 }
+       /id: arDisk$/ { app = 0 }
+       /text: .*pr.net >= 0/ && /:/ { proc = 1 }
+       /root.sample.net_rx_kbs/ && !/case "net"/ { bad = 1 }
+       END { exit !(own && proc && !bad) }' "$window"
+if command -v node >/dev/null 2>&1; then
+  node - "$window" <<'JS'
+const src = require('fs').readFileSync(process.argv[2], 'utf8');
+const assert = require('assert').strict;
+const root = {perProcNet: true};
+for (const name of ['netRate', 'sortVal']) {
+  const body = src.match(new RegExp('function ' + name + '\\([^]*?\\n  }'));
+  // Only the two named functions from the checked-in QML, never sample data.
+  if (body) root[name] = require('vm').runInNewContext('(' + body[0] + ')', {root});
+}
+const rate = p => root.sortVal(p, 'net');
+assert.equal(rate({nr: 2, nt: 5}), 7);
+assert.equal(rate({nt: 3}), 3);
+assert.equal(rate({nr: 0}), 0);
+assert.equal(rate({}), -1);
+root.perProcNet = false;
+assert.equal(rate({nr: 1}), -1);
+JS
+  check_eq "NET: actual sort function uses both directions and respects opt-out" 0 "$?"
+fi
+
 finish

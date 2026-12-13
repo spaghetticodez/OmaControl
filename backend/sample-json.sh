@@ -278,6 +278,9 @@ for p in p_list:
     g["mem"] += p.get("mem") or 0
     g["io"] += p.get("io_kbs") or 0
     g["gpu"] += p.get("gpu") or 0
+    if "nr" in p or "nt" in p:
+        for key in ("nr", "nt"):
+            g[key] = g.get(key, 0) + (p.get(key) or 0)
     g["pids"].append(p.get("pid"))
 apps = []
 enr = enrich(list(groups.keys()))

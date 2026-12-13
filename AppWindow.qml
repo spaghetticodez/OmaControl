@@ -1105,13 +1105,19 @@ PanelWindow {
     root.filteredProcs = out
   }
 
+  // Missing attribution is not zero traffic. Sort it below measured rows.
+  function netRate(p) {
+    if (!root.perProcNet || (p.nr === undefined && p.nt === undefined)) return -1
+    return (Number(p.nr) || 0) + (Number(p.nt) || 0)
+  }
+
   // Live per-process resource value used by the sort dropdowns.
   function sortVal(p, key) {
     switch (key) {
       case "gpu":  return p.gpu || 0
       case "mem":  return p.mem || 0
       case "disk": return p.io_kbs || p.io || 0
-      case "net":  return p.net_kbs || p.net || 0
+      case "net":  return root.netRate(p)
       case "cpu":
       default:     return p.cpu || 0
     }
@@ -1744,8 +1750,7 @@ PanelWindow {
                 mem: modelData.mem
                 io: modelData.io_kbs
                 gpu: modelData.gpu
-                net: (modelData.nr !== undefined || modelData.nt !== undefined)
-                    ? ((Number(modelData.nr) || 0) + (Number(modelData.nt) || 0)) : -1
+                net: root.netRate(modelData)
                 verified: modelData.verified
                 perms: modelData.perms
                 instances: Number(modelData.instances) || 1
@@ -3545,7 +3550,7 @@ PanelWindow {
         anchors.verticalCenter: parent.verticalCenter
         width: root.colWidth("net")
         horizontalAlignment: Text.AlignHCenter
-        text: root.fmtNet((root.sample.net_rx_kbs || 0) + (root.sample.net_tx_kbs || 0))
+        text: root.netRate(ar.app) >= 0 ? root.fmtNet(root.netRate(ar.app)) : "—"
         color: root.dim1
         font.family: root.contentFontFamily
         font.pixelSize: Style.font.caption
@@ -5552,8 +5557,7 @@ PanelWindow {
       anchors.verticalCenter: parent.verticalCenter
       width: root.colWidth("net")
       horizontalAlignment: Text.AlignHCenter
-      text: root.fmtNet(pr.net >= 0 ? pr.net
-          : (root.sample.net_rx_kbs || 0) + (root.sample.net_tx_kbs || 0))
+      text: pr.net >= 0 ? root.fmtNet(pr.net) : "—"
       color: root.dim1
       font.family: root.contentFontFamily
       font.pixelSize: Style.font.caption
