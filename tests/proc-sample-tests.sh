@@ -92,4 +92,26 @@ echo "garbage" >"$STATE"
 run 700 >/dev/null
 check_eq "corrupt state: recovers and rewrites it" "t 700.000" "$(head -1 "$STATE")"
 
+# Run the real collector with synthetic PIDs outside the kernel PID range.
+export OMCONTROL_DATA_DIR="$T" OMCONTROL_DB="$T/history.db" OMCONTROL_RUN_DIR="$T/run"
+export OMC_NVIDIA_SMI="$T/no-nvidia" OMC_PROC_ROOT="$T/fixture"
+P="$OMC_PROC_ROOT"
+mkdir "$P"
+printf 'MemTotal: 16777216 kB\n' >"$P/meminfo"
+printf '{"perProcNet":false}\n' >"$T/metrics_prefs.json"
+i=0
+while [ "$i" -lt 20 ]; do
+  fake_proc $((5000000 + i)) demo 0 1 1 0
+  i=$((i + 1))
+done
+printf 'Name:\tdemo\nVmSwap:\t   123456 kB\n' >"$P/5000000/status"
+printf 'VmSwap:    4096 kB\n' >"$P/5000001/status"
+run_interp "$ROOT/backend/collect.sh" >"$T/tick.json"
+python3 - "$T/tick.json" <<'PY'
+import json, sys
+swap = {p['pid']: p['swap'] for p in json.load(open(sys.argv[1]))['processes']}
+assert (swap[5000000], swap[5000001], swap[5000002]) == (120.6, 4.0, 0), swap
+PY
+check_eq "swap: full kB field after tabs or spaces, zero for missing status" 0 "$?"
+
 finish

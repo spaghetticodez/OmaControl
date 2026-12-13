@@ -95,7 +95,13 @@ python3 "$SELF_DIR/proc-sample.py" "$RUN/proc.state" "$PROC_IO_RATE" 20 >"$PS_FI
 [ -f "$PROC_IO_RATE" ] || : >"$PROC_IO_RATE"
 
 # --- Swap per process (VmSwap in kB) ---
-awk '{ f="/proc/"$1"/status"; s=0; while ((getline l < f) > 0) { if (l ~ /^VmSwap:/) { match(l, /^VmSwap: *[0-9]+/); s=substr(l,RLENGTH)+0; break } } close(f); print $1, s }' "$PS_FILE" >"$PROC_SWAP"
+awk -v proc="${OMC_PROC_ROOT:-/proc}" '{
+  f = proc "/" $1 "/status"; s = 0
+  while ((getline l < f) > 0) {
+    if (sub(/^VmSwap:[[:space:]]*/, "", l)) { s = l + 0; break }
+  }
+  close(f); print $1, s
+}' "$PS_FILE" >"$PROC_SWAP"
 
 # --- CPU + disk counters. Rates are deltas against the previous tick, so
 #     they cover the whole poll interval (like the network rate below). With
