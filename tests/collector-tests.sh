@@ -272,8 +272,10 @@ check_eq "spikes: failed metrics write reported" 1 "$?"
 q "$OMCONTROL_DB" "DROP TRIGGER reject_metric;
   INSERT INTO privacy_events(ts,device) VALUES (99,'camera'),(100,'camera'),(101,'camera');"
 printf '101 Demo  App\n99 Old\n100 Boundary\n' >"$T/new_apps.log"
+touch -d '2 hours ago' "$T/.omc_wal_on"
 printf '0\n' >"$T/.omc_proc_min"
 check_run "retention: tick at event cutoff" spike_tick $((1209600 + 100)) 10 90
+check_run "cleanup: leave the persistent WAL marker alone" test -f "$T/.omc_wal_on"
 check_eq "retention: expired privacy rows only" '100,101' \
   "$(q "$OMCONTROL_DB" "SELECT group_concat(ts) FROM (SELECT ts FROM privacy_events WHERE device='camera' ORDER BY ts);")"
 check_eq "retention: expired launches only" '101 Demo  App

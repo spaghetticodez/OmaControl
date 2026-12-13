@@ -717,7 +717,7 @@ if [ "$PROC_MIN" -gt "$_v" ]; then
   omc_prune_launches "$((NOW - 1209600))" || exit 1
   # Prune stale temp files from past invocations that got killed mid-run.
   find "$DATA_DIR" -maxdepth 1 -mmin +30 \
-    \( -name '.omc_*' -o -name '.cur_names.*' -o -name '.cur_names_min.*' \
+    \( -name '.omc_*.[0-9]*' -o -name '.cur_names.*' -o -name '.cur_names_min.*' \
     -o -name '.new_names.*' -o -name '.promote.*' -o -name '.fresh.*' \
     -o -name '.seen.*' \) -delete 2>/dev/null
   PER_PROC_NET="1"

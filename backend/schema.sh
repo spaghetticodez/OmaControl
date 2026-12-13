@@ -78,16 +78,14 @@ schema_repair() {
   # Anything short of a complete, current schema takes the full repair below.
   OBJECT_COUNT="(SELECT count(*) FROM sqlite_master WHERE type='table' AND name IN ($REQUIRED_BASE_TABLES)) + (SELECT count(*) FROM sqlite_master WHERE type='index' AND name IN ($REQUIRED_BASE_INDEXES) AND sql IS NOT NULL)"
   PRIV_READ="(SELECT count(*) FROM pragma_table_info('privacy_events') WHERE name='read')"
-  SCHEMA_STATE=$(sqlite3 -cmd ".timeout 1500" "$DB" "SELECT (SELECT user_version FROM pragma_user_version), $OBJECT_COUNT, (SELECT count(*) FROM pragma_table_info('metrics') WHERE name IN ($REQUIRED_METRICS_COLS)), $PRIV_READ;" 2>/dev/null)
-  if [ "$SCHEMA_STATE" = "$SCHEMA_VERSION|9|6|1" ] && [ -f "$DATA_DIR/.omc_wal_on" ] &&
+  SCHEMA_STATE=$(sqlite3 -cmd ".timeout 1500" "$DB" "SELECT (SELECT user_version FROM pragma_user_version), $OBJECT_COUNT, (SELECT count(*) FROM pragma_table_info('metrics') WHERE name IN ($REQUIRED_METRICS_COLS)), $PRIV_READ, (SELECT journal_mode FROM pragma_journal_mode);" 2>/dev/null) || return 1
+  if [ "$SCHEMA_STATE" = "$SCHEMA_VERSION|9|6|1|wal" ] && [ -f "$DATA_DIR/.omc_wal_on" ] &&
     [ ! -e "${DB}.schema_mark_v4" ]; then
     return 0
   fi
 
-  SCHEMA_UV=$(sqlite3 -cmd ".timeout 1500" "$DB" "PRAGMA user_version;" 2>/dev/null)
-  if [ -z "$SCHEMA_UV" ]; then
-    SCHEMA_UV=0
-  fi
+  SCHEMA_UV=${SCHEMA_STATE%%|*}
+  case "$SCHEMA_UV" in '' | *[!0-9]*) return 1 ;; esac
 
   # A version-marked DB may lack objects, or have a pre-v6 privacy log.
   # Recheck after creation before allowing the version to advance.
@@ -113,19 +111,18 @@ schema_repair() {
   fi
 
   if [ "${REQUIRED_COLS:-0}" = "6" ]; then
+    # The marker is only a hint: WAL belongs to the DB, not its directory.
+    # SQLite can accept the PRAGMA but return the previous journal mode.
+    WAL_MODE=$(sqlite3 -cmd ".timeout 1500" "$DB" "PRAGMA journal_mode=WAL;" 2>/dev/null) || return 1
+    [ "$WAL_MODE" = wal ] || return 1
     if [ "$SCHEMA_UV" -lt "$SCHEMA_VERSION" ]; then
-      sqlite3 -cmd ".timeout 1500" "$DB" "PRAGMA user_version = $SCHEMA_VERSION;" 2>/dev/null || return 1
+      UPDATED=$(sqlite3 -bail -cmd ".timeout 1500" "$DB" "PRAGMA user_version = $SCHEMA_VERSION; PRAGMA user_version;" 2>/dev/null) || return 1
+      [ "$UPDATED" = "$SCHEMA_VERSION" ] || return 1
     fi
     # Drop the legacy marker once the schema converges; version is authoritative.
     rm -f "${DB}.schema_mark_v4"
 
-    # One-time WAL switch (persistent per-DB): readers (sample-json, rollups,
-    # omcontrol CLI) no longer block on the collector's writes and vice versa.
-    WAL_MARK="$DATA_DIR/.omc_wal_on"
-    if [ ! -f "$WAL_MARK" ]; then
-      sqlite3 -cmd ".timeout 1500" "$DB" "PRAGMA journal_mode=WAL; PRAGMA synchronous=NORMAL;" >/dev/null 2>/dev/null
-      touch "$WAL_MARK"
-    fi
+    [ -f "$DATA_DIR/.omc_wal_on" ] || touch "$DATA_DIR/.omc_wal_on" || return 1
     return 0
   fi
   echo "schema migration incomplete: metrics missing $((6 - ${REQUIRED_COLS:-0})) of 6 required columns" >&2

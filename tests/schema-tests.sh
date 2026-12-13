@@ -190,6 +190,57 @@ else
 fi
 rm -rf "$T"
 
+# The marker belongs to a directory, not necessarily this database.
+T=$(tdir)
+DB="$T/wal.db"
+schema_repair "$DB" "$T"
+q "$DB" 'PRAGMA journal_mode=delete;' >/dev/null
+check_run "WAL: repair with stale marker" schema_repair "$DB" "$T"
+check_eq "WAL: check actual mode on fast path" wal "$(q "$DB" 'PRAGMA journal_mode;')"
+DB="$T/other.db"
+schema_repair "$DB" "$T"
+check_eq "WAL: second DB in same directory" wal "$(q "$DB" 'PRAGMA journal_mode;')"
+rm -rf "$T"
+
+# SQLite can return a non-WAL mode with success. Model both that response
+# and an I/O failure; neither must publish a successful migration.
+for response in delete failure; do
+  T=$(tdir)
+  DB="$T/fail.db"
+  (
+    sqlite3() {
+      case "$*" in
+        *journal_mode=WAL*)
+          [ "$response" = delete ] || return 1
+          printf 'delete\n'
+          ;;
+        *) command sqlite3 "$@" ;;
+      esac
+    }
+    schema_repair "$DB" "$T"
+  )
+  check_eq "WAL $response: fail repair" 1 "$?"
+  check_eq "WAL $response: no version bump" 0 "$(uv "$DB")"
+  check_run "WAL $response: no success marker" test ! -e "$T/.omc_wal_on"
+  check_run "WAL $response: retry converges" schema_repair "$DB" "$T"
+  check_eq "WAL $response: verified after retry" wal "$(q "$DB" 'PRAGMA journal_mode;')"
+  rm -rf "$T"
+done
+
+T=$(tdir)
+DB="$T/no-version.db"
+(
+  sqlite3() {
+    case "$*" in
+      *'PRAGMA user_version ='*) return 0 ;;
+      *) command sqlite3 "$@" ;;
+    esac
+  }
+  schema_repair "$DB" "$T"
+)
+check_eq "version: ignored assignment must not report success" 1 "$?"
+rm -rf "$T"
+
 # ------------------------------------------------------------ idempotency
 T=$(tdir)
 DB="$T/h.db"
