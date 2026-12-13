@@ -194,6 +194,18 @@ else
   fail "collect: wrote to the isolated data directory only"
 fi
 
+# Event details must not borrow a sample outside the five-minute window.
+q "$OMCONTROL_DB" "INSERT INTO metrics (ts, cpu_pct) VALUES (1000,10),(1300,99);"
+context_cpu() {
+  run_interp "$ROOT/backend/event-context.sh" "$1" | python3 -c 'import json, sys; print(json.load(sys.stdin).get("state", {}).get("cpu", "absent"))'
+}
+check_eq "context: exact match beats the oldest sample" 99.0 "$(context_cpu 1300)"
+check_eq "context: nearest earlier sample" 10.0 "$(context_cpu 1149)"
+check_eq "context: tie prefers the newer sample" 99.0 "$(context_cpu 1150)"
+check_eq "context: inclusive 300-second boundary" 99.0 "$(context_cpu 1600)"
+check_eq "context: no stale sample" absent "$(context_cpu 1601)"
+check_eq "context: no distant future sample" absent "$(context_cpu 699)"
+
 # Pin only the input readings and clock in a throwaway collector. Exercise
 # the real SQL batch without stressing the host or sleeping for the cooldown.
 mkdir "$T/spikes"
