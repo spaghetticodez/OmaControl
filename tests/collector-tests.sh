@@ -61,7 +61,7 @@ if [ "$rc1" -ne 0 ]; then
   sed 's/^/  /' "$T/out1.err"
 fi
 
-check_eq "collect #1: user_version=5" "5" "$(q "$OMCONTROL_DB" "PRAGMA user_version;")"
+check_eq "collect #1: user_version=6" "6" "$(q "$OMCONTROL_DB" "PRAGMA user_version;")"
 check_eq "collect #1: 4 base tables" "4" "$(q "$OMCONTROL_DB" "SELECT count(*) FROM sqlite_master WHERE type='table' AND name IN ('metrics','proc_history','app_meta','events');")"
 check_eq "collect #1: 3 base indexes" "3" "$(q "$OMCONTROL_DB" "SELECT count(*) FROM sqlite_master WHERE type='index' AND name IN ('idx_metrics_ts','idx_proc_history_ts','idx_events_ts') AND sql IS NOT NULL;")"
 check_eq "collect #1: 15 metric columns" "15" "$(q "$OMCONTROL_DB" "SELECT count(*) FROM pragma_table_info('metrics');")"

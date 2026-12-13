@@ -2,19 +2,19 @@
 SELF_DIR=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 . "$SELF_DIR/bootstrap.sh"
 # OmaControl events — persistent audit-log interface.
-# Usage: events.sh list|unread|read <id>|read-all|clear [--limit N]
+# Usage: events.sh list [--limit N]|unread|read <id> [event|privacy]|read-all|clear
 DATA_DIR="${OMCONTROL_DATA_DIR:-$HOME/.local/share/omcontrol}"
 DB="${OMCONTROL_DB:-$DATA_DIR/history.db}"
 ACTION="$1"
-LIMIT="${3:-200}"
-case "$LIMIT" in
-  '' | *[!0-9]* | 0)
-    echo "usage: events.sh list [--limit <positive integer>]" >&2
-    exit 1
-    ;;
-esac
 
 if [ "$ACTION" = "list" ]; then
+  LIMIT="${3:-200}"
+  case "$LIMIT" in
+    '' | *[!0-9]* | 0)
+      echo "usage: events.sh list [--limit <positive integer>]" >&2
+      exit 1
+      ;;
+  esac
   sqlite3 -cmd ".timeout 3000" "$DB" "
     SELECT '[' || group_concat(json_object('id', id, 'ts', ts, 'type', type, 'app', app,
                                            'publisher', publisher, 'msg', msg, 'read', read)) || ']'
@@ -30,17 +30,24 @@ elif [ "$ACTION" = "read" ]; then
       exit 1
       ;;
   esac
-  sqlite3 -cmd ".timeout 3000" "$DB" "UPDATE events SET read=1 WHERE id=$2;" 2>/dev/null
+  case "${3-event}" in
+    event) table=events ;;
+    privacy) table=privacy_events ;;
+    *) exit 1 ;;
+  esac
+  sqlite3 -cmd ".timeout 3000" "$DB" "UPDATE $table SET read=1 WHERE id=$2;" 2>/dev/null || exit 1
   echo ok
 elif [ "$ACTION" = "read-all" ]; then
-  sqlite3 -cmd ".timeout 3000" "$DB" "UPDATE events SET read=1;" 2>/dev/null
-  date +%s >"$DATA_DIR/events_lastread_ts" 2>/dev/null
+  # Only acknowledge rows that exist now, not a later insert in this second.
+  sqlite3 -bail -cmd ".timeout 3000" "$DB" "BEGIN IMMEDIATE;
+    UPDATE events SET read=1 WHERE read=0;
+    UPDATE privacy_events SET read=1 WHERE read=0;
+    COMMIT;" 2>/dev/null || exit 1
   echo ok
 elif [ "$ACTION" = "clear" ]; then
-  sqlite3 -cmd ".timeout 3000" "$DB" "DELETE FROM events; DELETE FROM privacy_events;" 2>/dev/null
-  date +%s >"$DATA_DIR/events_lastread_ts" 2>/dev/null
+  sqlite3 -bail -cmd ".timeout 3000" "$DB" "BEGIN IMMEDIATE; DELETE FROM events; DELETE FROM privacy_events; COMMIT;" 2>/dev/null || exit 1
   echo ok
 else
-  echo "usage: events.sh <list|unread|read ID|read-all|clear>" >&2
+  echo "usage: events.sh <list|unread|read ID [event|privacy]|read-all|clear>" >&2
   exit 1
 fi

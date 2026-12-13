@@ -65,4 +65,50 @@ printf '0\n' >"$T/events_lastread_ts"
 printf '%s\n' '{"types":{"Mic or Cam Access":false,"New App Launch":true}}' >"$OMCONTROL_ALERT_PREFS"
 check_eq "unread: legacy false privacy rows do not raise priority" '{"count": 1, "color": "green"}' "$(run)"
 
+# Upgrade an existing privacy log. The old timestamp covers just the first
+# start; newer starts share both a timestamp and IDs with ordinary events.
+. "$ROOT/backend/schema.sh"
+printf '200\n' >"$T/events_lastread_ts"
+printf '%s\n' '{"types":{"New App Launch":"notify","Mic or Cam Access":"notify"}}' >"$OMCONTROL_ALERT_PREFS"
+sqlite3 "$OMCONTROL_DB" "PRAGMA user_version=5;
+  INSERT INTO privacy_events (ts,action,device,name,pid) VALUES
+    (201,'start','microphone','rec',1),(201,'start','camera','cam',2);"
+check_run "events: upgrade legacy log" schema_repair "$OMCONTROL_DB" "$T"
+check_eq "events: privacy flags added without dropping rows" 3 \
+  "$(sqlite3 "$OMCONTROL_DB" 'SELECT count(*) FROM privacy_events WHERE read=0;' 2>/dev/null)"
+events() { run_interp "$ROOT/backend/events.sh" "$@"; }
+feed() {
+  run_interp "$ROOT/backend/sample-json.sh" | python3 -c 'import json,sys
+rows = json.load(sys.stdin)["events"]
+print(" ".join(sorted("%s:%s:%s" % (e.get("source"),e["id"],e["read"]) for e in rows)))'
+}
+check_eq "events: source labels and old mark survive upgrade" \
+  'event:1:1 event:2:0 privacy:1:1 privacy:2:0 privacy:3:0' "$(feed)"
+check_eq "events: initial bell count" '{"count": 3, "color": "danger"}' "$(run)"
+check_eq "events: acknowledge a single privacy row" ok "$(events read 2 privacy)"
+check_eq "events: identical ID and timestamp do not alias" \
+  'event:1:1 event:2:0 privacy:1:1 privacy:2:1 privacy:3:0' "$(feed)"
+check_eq "events: single privacy read invalidates cache" '{"count": 2, "color": "danger"}' "$(run)"
+events read 2 bogus >/dev/null 2>&1
+check_eq "events: reject unknown source" 1 "$?"
+events read bad privacy >/dev/null 2>&1
+check_eq "events: reject invalid privacy ID" 1 "$?"
+check_eq "events: invalid requests leave bell unchanged" '{"count": 2, "color": "danger"}' "$(run)"
+check_eq "events: ordinary read" ok "$(events read 2 event)"
+check_eq "events: only camera remains" '{"count": 1, "color": "danger"}' "$(run)"
+check_eq "events: acknowledge all" ok "$(events read-all)"
+check_eq "events: feed and bell agree after read-all" '{"count": 0, "color": "dim"}' "$(run)"
+sqlite3 "$OMCONTROL_DB" "INSERT INTO privacy_events (ts,action,device,name,pid) VALUES (201,'start','camera','cam',2);"
+check_eq "events: later insert in the same second is unread" '{"count": 1, "color": "danger"}' "$(run)"
+check_eq "events: read-all does not advance the old timestamp" \
+  'event:1:1 event:2:1 privacy:1:1 privacy:2:1 privacy:3:1 privacy:4:0' "$(feed)"
+sqlite3 "$OMCONTROL_DB" "UPDATE events SET read=0 WHERE id=2;
+  CREATE TRIGGER reject_read BEFORE UPDATE ON privacy_events BEGIN SELECT RAISE(FAIL,'fixture'); END;"
+events read-all >/dev/null 2>&1
+check_eq "events: read-all reports a failed privacy write" 1 "$?"
+check_eq "events: failed read-all leaves ordinary rows untouched" 0 \
+  "$(sqlite3 "$OMCONTROL_DB" 'SELECT read FROM events WHERE id=2;')"
+check_eq "events: old read ID syntax still marks an ordinary event" ok "$(events read 2)"
+check_eq "events: legacy read cannot change privacy flags" '{"count": 1, "color": "danger"}' "$(run)"
+
 finish

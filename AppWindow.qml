@@ -1134,7 +1134,11 @@ PanelWindow {
     actionProc.command = full
     actionProc.running = true
   }
-  function markEventRead(id) { root.runBackend("events.sh", ["read", "" + id]) ; missingNsTimer() }
+  function markEventRead(ev) {
+    if (!ev || (ev.source !== "event" && ev.source !== "privacy")) return
+    root.runBackend("events.sh", ["read", String(ev.id), ev.source])
+    root.refreshSoon()
+  }
   function markAllEventsRead() { root.runBackend("events.sh", ["read-all"]); missingNsTimer() }
   function clearEvents() { root.runBackend("events.sh", ["clear"]); missingNsTimer() }
   function setAlertPref(type, mode) { root.runBackend("alert-prefs.sh", ["set", type, mode]) }
@@ -2369,13 +2373,13 @@ PanelWindow {
             delegate: EventRow {
               width: eventList.width
               event: modelData
-              onMarkRead: function(id) { root.markEventRead(id) }
+              onMarkRead: function(ev) { root.markEventRead(ev) }
               onKill: function(name) { root.appAction("kill", name) }
               onDisable: function(name) { root.disableApp(name) }
               onEnable: function(name) { root.enableApp(name) }
               onDetails: function(ev) {
                 root.eventDetail = ev
-                if (!ev.read) root.markEventRead(ev.id)
+                if (!ev.read) root.markEventRead(ev)
               }
             }
           }
@@ -3754,7 +3758,7 @@ PanelWindow {
   component EventRow: Item {
     id: evr
     property var event: ({})
-    signal markRead(int id)
+    signal markRead(var ev)
     signal kill(string name)
     signal disable(string name)
     signal enable(string name)
@@ -3908,7 +3912,7 @@ PanelWindow {
       ActionChip {
         visible: evr.unread
         label: "Mark read"
-        onChosen: evr.markRead(evr.event.id)
+        onChosen: evr.markRead(evr.event)
       }
       ActionChip {
         visible: evr.hasApp

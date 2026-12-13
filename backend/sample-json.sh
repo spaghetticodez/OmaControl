@@ -451,17 +451,17 @@ except Exception:
 try:
     for row in con.execute(
             "SELECT id, ts, type, app, publisher, msg, read FROM events ORDER BY id DESC LIMIT 200"):
-        events.append({"id": row[0], "ts": row[1], "kind": row[2], "app": row[3] or "",
+        events.append({"source": "event", "id": row[0], "ts": row[1], "kind": row[2], "app": row[3] or "",
                        "publisher": row[4] or "", "msg": row[5] or "", "read": int(row[6] or 0)})
     for row in con.execute(
-            "SELECT id, ts, action, device, name, pid FROM privacy_events ORDER BY id DESC LIMIT 60"):
-        _id, ts, action, device, name, pid = row
+            "SELECT id, ts, action, device, name, pid, read FROM privacy_events ORDER BY id DESC LIMIT 60"):
+        _id, ts, action, device, name, pid, seen = row
         kind = {"camera": "cam_access", "microphone": "mic_access", "location": "location_access"}.get(device, "permission")
         label = {"camera": "camera", "microphone": "microphone", "location": "location"}.get(device, device)
-        events.append({"id": _id, "ts": ts, "kind": kind, "app": name or "",
+        events.append({"source": "privacy", "id": _id, "ts": ts, "kind": kind, "app": name or "",
                        "publisher": mnorm.get(norm(name), {}).get("publisher", "Unknown"),
                        "msg": f"{name or 'App'} {'started' if action=='start' else 'stopped'} using the {label}",
-                       "read": 1 if ts <= lastread else 0})
+                       "read": int(bool(seen) or ts <= lastread)})
 except Exception:
     pass
 events.sort(key=lambda x: -x["ts"])

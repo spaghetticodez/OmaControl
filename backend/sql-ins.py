@@ -36,7 +36,8 @@ SCHEMA = (
     "CREATE INDEX IF NOT EXISTS idx_events_ts ON events(ts)",
     "CREATE TABLE IF NOT EXISTS privacy_events ("
     " id INTEGER PRIMARY KEY AUTOINCREMENT,"
-    " ts INTEGER, action TEXT, device TEXT, name TEXT, pid INTEGER)",
+    " ts INTEGER, action TEXT, device TEXT, name TEXT, pid INTEGER,"
+    " read INTEGER NOT NULL DEFAULT 0)",
     "CREATE INDEX IF NOT EXISTS idx_priv_ts ON privacy_events(ts)",
 )
 INSERT_EVENT = (

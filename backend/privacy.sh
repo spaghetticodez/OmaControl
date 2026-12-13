@@ -121,7 +121,8 @@ EVENTS=$(sqlite3 -cmd ".timeout 1500" "$DB" "CREATE TABLE IF NOT EXISTS privacy_
   action TEXT,
   device TEXT,
   name TEXT,
-  pid INTEGER
+  pid INTEGER,
+  read INTEGER NOT NULL DEFAULT 0
 ); CREATE INDEX IF NOT EXISTS idx_priv_ts ON privacy_events(ts);
   SELECT '[' || group_concat(json_object('ts', ts, 'action', action, 'device', device, 'name', name, 'pid', pid)) || ']'
   FROM (SELECT ts, action, device, name, pid FROM privacy_events ORDER BY id DESC LIMIT 30);

@@ -47,7 +47,8 @@ DB="$T/h.db"
 schema_repair "$DB" "$T"
 rc=$?
 check_eq "fresh DB: repair exits 0" "0" "$rc"
-check_eq "fresh DB: user_version=5" "5" "$(uv "$DB")"
+check_eq "fresh DB: user_version=6" "6" "$(uv "$DB")"
+check_eq "fresh DB: privacy read flag" 1 "$(q "$DB" "SELECT count(*) FROM pragma_table_info('privacy_events') WHERE name='read';")"
 check_eq "fresh DB: 4 base tables" "4" "$(tables "$DB")"
 check_eq "fresh DB: 3 base indexes" "3" "$(indexes "$DB")"
 check_eq "fresh DB: 15 metric columns" "15" "$(columns "$DB")"
@@ -65,7 +66,7 @@ DB="$T/h.db"
 : >"$DB"
 repair_ok "$DB" "$T"
 check_eq "empty DB: repair exits 0" "0" "$?"
-check_eq "empty DB: user_version=5" "5" "$(uv "$DB")"
+check_eq "empty DB: user_version=6" "6" "$(uv "$DB")"
 check_eq "empty DB: 4 base tables" "4" "$(tables "$DB")"
 check_eq "empty DB: 3 base indexes" "3" "$(indexes "$DB")"
 check_eq "empty DB: journal_mode=wal" "wal" "$(q "$DB" "PRAGMA journal_mode;")"
@@ -81,7 +82,7 @@ rc=$?
 check_eq "missing metrics table: repair exits 0" "0" "$rc"
 check_eq "missing metrics table: 4 tables" "4" "$(tables "$DB")"
 check_eq "missing metrics table: metric columns restored" "15" "$(columns "$DB")"
-check_eq "missing metrics table: user_version stays 5" "5" "$(uv "$DB")"
+check_eq "missing metrics table: user_version=6" "6" "$(uv "$DB")"
 rm -rf "$T"
 
 # --------------------------------- v5-marked but the other three tables gone
@@ -94,7 +95,7 @@ rc=$?
 check_eq "missing proc_history/app_meta/events: repair exits 0" "0" "$rc"
 check_eq "missing proc_history/app_meta/events: 4 tables" "4" "$(tables "$DB")"
 check_eq "missing proc_history/app_meta/events: 3 indexes" "3" "$(indexes "$DB")"
-check_eq "missing proc_history/app_meta/events: user_version stays 5" "5" "$(uv "$DB")"
+check_eq "missing proc_history/app_meta/events: user_version=6" "6" "$(uv "$DB")"
 rm -rf "$T"
 
 # ------------------------------------------------- v5-marked but indexes gone
@@ -106,12 +107,12 @@ schema_repair "$DB" "$T"
 rc=$?
 check_eq "missing indexes: repair exits 0" "0" "$rc"
 check_eq "missing indexes: 3 indexes restored" "3" "$(indexes "$DB")"
-check_eq "missing indexes: user_version stays 5" "5" "$(uv "$DB")"
+check_eq "missing indexes: user_version=6" "6" "$(uv "$DB")"
 rm -rf "$T"
 
 # ----------------------------------------- v4-layout metrics marked as v5
 # Both table/index objects complete, but the six v5 metric columns absent —
-# the ALTER path must repair without touching user_version.
+# The ALTER path must repair these before the upgrade to v6.
 T=$(tdir)
 DB="$T/h.db"
 sqlite3 "$DB" "
@@ -134,7 +135,7 @@ schema_repair "$DB" "$T"
 rc=$?
 check_eq "v4-layout marked v5: repair exits 0" "0" "$rc"
 check_eq "v4-layout marked v5: metric columns added" "15" "$(columns "$DB")"
-check_eq "v4-layout marked v5: user_version stays 5" "5" "$(uv "$DB")"
+check_eq "v4-layout marked v5: user_version=6" "6" "$(uv "$DB")"
 rm -rf "$T"
 
 # --------------------------------------- unmarked v4-layout DB (version bump)
@@ -160,7 +161,7 @@ schema_repair "$DB" "$T"
 rc=$?
 check_eq "unmarked v4-layout: repair exits 0" "0" "$rc"
 check_eq "unmarked v4-layout: metric columns added" "15" "$(columns "$DB")"
-check_eq "unmarked v4-layout: user_version bumped to 5" "5" "$(uv "$DB")"
+check_eq "unmarked v4-layout: user_version bumped to 6" "6" "$(uv "$DB")"
 rm -rf "$T"
 
 # ---------------------------------------------------------- corrupt file
@@ -196,7 +197,7 @@ schema_repair "$DB" "$T" || true
 schema_repair "$DB" "$T"
 rc=$?
 check_eq "second repair (idempotent): exits 0" "0" "$rc"
-check_eq "second repair (idempotent): user_version stays 5" "5" "$(uv "$DB")"
+check_eq "second repair (idempotent): user_version=6" "6" "$(uv "$DB")"
 check_eq "second repair (idempotent): 4 tables" "4" "$(tables "$DB")"
 check_eq "second repair (idempotent): 3 indexes" "3" "$(indexes "$DB")"
 check_eq "second repair (idempotent): 15 metric columns" "15" "$(columns "$DB")"

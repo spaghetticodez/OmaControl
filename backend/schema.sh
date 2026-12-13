@@ -12,12 +12,11 @@
 # verified state — see schema_repair(). No version is ever bumped before the
 # complete object set and column set are proven present, so an interrupted
 # migration can never leave a permanently-stuck, version-marked DB.
-SCHEMA_VERSION=5
+SCHEMA_VERSION=6
 
-# The objects bootstrap_tables() creates and schema_repair() verifies:
-# four base tables plus three indexes = 7 required objects.
-REQUIRED_BASE_TABLES="'metrics','proc_history','app_meta','events'"
-REQUIRED_BASE_INDEXES="'idx_metrics_ts','idx_proc_history_ts','idx_events_ts'"
+# Five tables and four indexes, including the formerly optional privacy log.
+REQUIRED_BASE_TABLES="'metrics','proc_history','app_meta','events','privacy_events'"
+REQUIRED_BASE_INDEXES="'idx_metrics_ts','idx_proc_history_ts','idx_events_ts','idx_priv_ts'"
 # Metrics columns added after the version-4 layout (repaired independently of
 # the table/index check so a fresh ALTER path can be exercised).
 REQUIRED_METRICS_COLS="'disk_pct','disk_io','disk_r','disk_w','net_rx_bytes','net_tx_bytes'"
@@ -58,6 +57,12 @@ CREATE TABLE IF NOT EXISTS events (
   ts INTEGER, type TEXT, app TEXT, publisher TEXT, msg TEXT, read INTEGER DEFAULT 0
 );
 CREATE INDEX IF NOT EXISTS idx_events_ts ON events(ts);
+CREATE TABLE IF NOT EXISTS privacy_events (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  ts INTEGER, action TEXT, device TEXT, name TEXT, pid INTEGER,
+  read INTEGER NOT NULL DEFAULT 0
+);
+CREATE INDEX IF NOT EXISTS idx_priv_ts ON privacy_events(ts);
 SQL
 }
 
@@ -71,8 +76,10 @@ schema_repair() {
 
   # Fast path, every tick: version, objects and columns in ONE sqlite3 call.
   # Anything short of a complete, current schema takes the full repair below.
-  SCHEMA_STATE=$(sqlite3 -cmd ".timeout 1500" "$DB" "SELECT (SELECT user_version FROM pragma_user_version), (SELECT count(*) FROM sqlite_master WHERE type='table' AND name IN ($REQUIRED_BASE_TABLES)) + (SELECT count(*) FROM sqlite_master WHERE type='index' AND name IN ($REQUIRED_BASE_INDEXES) AND sql IS NOT NULL), (SELECT count(*) FROM pragma_table_info('metrics') WHERE name IN ($REQUIRED_METRICS_COLS));" 2>/dev/null)
-  if [ "$SCHEMA_STATE" = "$SCHEMA_VERSION|7|6" ] && [ -f "$DATA_DIR/.omc_wal_on" ] &&
+  OBJECT_COUNT="(SELECT count(*) FROM sqlite_master WHERE type='table' AND name IN ($REQUIRED_BASE_TABLES)) + (SELECT count(*) FROM sqlite_master WHERE type='index' AND name IN ($REQUIRED_BASE_INDEXES) AND sql IS NOT NULL)"
+  PRIV_READ="(SELECT count(*) FROM pragma_table_info('privacy_events') WHERE name='read')"
+  SCHEMA_STATE=$(sqlite3 -cmd ".timeout 1500" "$DB" "SELECT (SELECT user_version FROM pragma_user_version), $OBJECT_COUNT, (SELECT count(*) FROM pragma_table_info('metrics') WHERE name IN ($REQUIRED_METRICS_COLS)), $PRIV_READ;" 2>/dev/null)
+  if [ "$SCHEMA_STATE" = "$SCHEMA_VERSION|9|6|1" ] && [ -f "$DATA_DIR/.omc_wal_on" ] &&
     [ ! -e "${DB}.schema_mark_v4" ]; then
     return 0
   fi
@@ -82,19 +89,17 @@ schema_repair() {
     SCHEMA_UV=0
   fi
 
-  if [ "$SCHEMA_UV" -lt 1 ]; then
-    bootstrap_tables
+  # A version-marked DB may lack objects, or have a pre-v6 privacy log.
+  # Recheck after creation before allowing the version to advance.
+  bootstrap_tables || return 1
+  REQUIRED_SCHEMA=$(sqlite3 -cmd ".timeout 1500" "$DB" "SELECT $OBJECT_COUNT, $PRIV_READ;" 2>/dev/null)
+  if [ "$REQUIRED_SCHEMA" = "9|0" ]; then
+    sqlite3 -cmd ".timeout 1500" "$DB" "ALTER TABLE privacy_events ADD COLUMN read INTEGER NOT NULL DEFAULT 0;" 2>/dev/null || return 1
+    REQUIRED_SCHEMA=$(sqlite3 -cmd ".timeout 1500" "$DB" "SELECT $OBJECT_COUNT, $PRIV_READ;" 2>/dev/null)
   fi
+  [ "$REQUIRED_SCHEMA" = "9|1" ] || return 1
 
-  # A version-marked DB is no proof the objects exist (a migration can have
-  # bumped user_version before the DDL landed). Recreate anything missing —
-  # CREATE IF NOT EXISTS leaves existing objects untouched.
-  REQUIRED_SCHEMA=$(sqlite3 -cmd ".timeout 1500" "$DB" "SELECT (SELECT count(*) FROM sqlite_master WHERE type='table' AND name IN ($REQUIRED_BASE_TABLES)) + (SELECT count(*) FROM sqlite_master WHERE type='index' AND name IN ($REQUIRED_BASE_INDEXES) AND sql IS NOT NULL);" 2>/dev/null)
-  if [ "${REQUIRED_SCHEMA:-0}" != "7" ]; then
-    bootstrap_tables
-  fi
-
-  # Column repair is separate from the object check: a DB can have all seven
+  # Column repair is separate from the object check: a DB can have all nine
   # objects yet predate the v5 column additions.
   REQUIRED_COLS=$(sqlite3 -cmd ".timeout 1500" "$DB" "SELECT count(*) FROM pragma_table_info('metrics') WHERE name IN ($REQUIRED_METRICS_COLS);" 2>/dev/null)
   if [ "${REQUIRED_COLS:-0}" != "6" ]; then
@@ -109,7 +114,7 @@ schema_repair() {
 
   if [ "${REQUIRED_COLS:-0}" = "6" ]; then
     if [ "$SCHEMA_UV" -lt "$SCHEMA_VERSION" ]; then
-      sqlite3 -cmd ".timeout 1500" "$DB" "PRAGMA user_version = $SCHEMA_VERSION;" 2>/dev/null
+      sqlite3 -cmd ".timeout 1500" "$DB" "PRAGMA user_version = $SCHEMA_VERSION;" 2>/dev/null || return 1
     fi
     # Drop the legacy marker once the schema converges; version is authoritative.
     rm -f "${DB}.schema_mark_v4"

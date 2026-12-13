@@ -18,7 +18,11 @@ CACHE="$OMCONTROL_RUN_DIR/unread.cache"
 LR=""
 [ -r "$LASTREAD_FILE" ] && IFS= read -r LR <"$LASTREAD_FILE"
 case "$LR" in '' | *[!0-9]*) LR=0 ;; esac
-Q=$(sqlite3 -readonly -cmd ".timeout 1500" "$DB" "SELECT type, count(*) FROM events WHERE read=0 GROUP BY type; SELECT device, count(*) FROM privacy_events WHERE action='start' AND ts > $LR GROUP BY device;" 2>/dev/null)
+EVENT_COUNTS="SELECT json_array('event', type, count(*)) FROM events WHERE read=0 GROUP BY type;"
+PRIV_COUNTS="SELECT json_array('privacy', device, count(*)) FROM privacy_events WHERE action='start' AND ts > $LR"
+# A v5 database may be polled before the first v6 collector tick.
+Q=$(sqlite3 -readonly -cmd ".timeout 1500" "$DB" "$EVENT_COUNTS $PRIV_COUNTS AND read=0 GROUP BY device;" 2>/dev/null) ||
+  Q=$(sqlite3 -readonly -cmd ".timeout 1500" "$DB" "$EVENT_COUNTS $PRIV_COUNTS GROUP BY device;" 2>/dev/null)
 KEY=$({
   printf '%s\n' "$Q"
   cat "$PREFS" "$LASTREAD_FILE" "$SELF_DIR/unread.sh" "$SELF_DIR/omc_prefs.py" 2>/dev/null
@@ -35,11 +39,11 @@ if [ -s "$CACHE" ]; then
 fi
 
 OUT=$(
-  OMC_BACKEND="$BACKEND" python3 - "$DB" "$PREFS" <<'PY'
-import json, os, sqlite3, sys
+  OMC_BACKEND="$BACKEND" OMC_COUNTS="$Q" python3 - "$PREFS" <<'PY'
+import json, os, sys
 sys.path.insert(0, os.environ["OMC_BACKEND"])
 from omc_prefs import DEVICE_TO_SENS, KIND_TO_SENS, alerts_enabled, normalize_mode
-db, prefs_path = sys.argv[1], sys.argv[2]
+prefs_path = sys.argv[1]
 try:
     prefs = json.load(open(prefs_path))
 except Exception:
@@ -61,41 +65,20 @@ COLORS = {
 }
 PRIORITY = ["danger", "green", "accent", "dim"]
 
-
-def sensitivity(typ):
-    return KIND_TO_SENS.get(typ)
-
-try:
-    con = sqlite3.connect(f"file:{db}?mode=ro", uri=True)
-    top = "dim"
-    total = 0
-
-    def add(sens, c, tok):
-        global top, total
-        if not sens or normalize_mode(types.get(sens), sens) == "none":
-            return
-        total += c
-        if PRIORITY.index(tok) < PRIORITY.index(top):
-            top = tok
-
-    for typ, c in con.execute(
-            "SELECT type, COUNT(*) FROM events WHERE read=0 GROUP BY type"):
-        add(sensitivity(typ), c, COLORS.get(sensitivity(typ), "accent"))
-
-    # privacy (mic/cam/location) rows have no read column; the feed marks them
-    # read once events_lastread_ts passes their timestamp, so mirror that.
-    try:
-        lastread = int(open(os.path.join(os.path.dirname(db), "events_lastread_ts")).read().strip())
-    except Exception:
-        lastread = 0
-    for action, device, c in con.execute(
-            "SELECT action, device, COUNT(*) FROM privacy_events"
-            " WHERE action='start' AND ts > ? GROUP BY action, device", (lastread,)):
-        sens = DEVICE_TO_SENS.get(device)
-        add(sens, c, "danger")
-    print(json.dumps({"count": total, "color": top}))
-except Exception:
-    print(json.dumps({"count": 0, "color": "dim"}))
+# Count the exact snapshot used for the cache key, not a second DB read.
+top = "dim"
+total = 0
+for line in os.environ["OMC_COUNTS"].splitlines():
+    source, kind, count = json.loads(line)
+    mapping = DEVICE_TO_SENS if source == "privacy" else KIND_TO_SENS
+    sens = mapping.get(kind)
+    if not sens or normalize_mode(types.get(sens), sens) == "none":
+        continue
+    total += count
+    tok = COLORS.get(sens, "accent")
+    if PRIORITY.index(tok) < PRIORITY.index(top):
+        top = tok
+print(json.dumps({"count": total, "color": top}))
 PY
 )
 printf '%s\n' "$OUT"

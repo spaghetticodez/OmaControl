@@ -57,8 +57,8 @@ rd() {
 #     which reads alert_prefs.json itself; nothing here needs the file. ---
 
 # --- Schema repair. backend/schema.sh owns the versioned DDL, the
-#     complete-object check (4 tables + 3 indexes) and the v5 metric-column
-#     ALTERs; it converges idempotently from any version-marked state and
+#     complete-object check and the metrics and privacy column migrations;
+#     it converges idempotently from any version-marked state and
 #     only bumps user_version once the full schema verifies. Abort the tick
 #     (exit 1) if the DB cannot be repaired - otherwise the JSON would be
 #     built from an incomplete schema. ---

@@ -20,4 +20,11 @@ check_run "bar: keep both the shared helpers and qualified theme colors" \
        /^import qs\.Commons as Commons$/ { colors = 1 }
        END { exit !(helpers && colors) }' "$widget"
 
+window="$DIR/../AppWindow.qml"
+check_run "events: menu and details both pass the full row to markEventRead" \
+  awk '/onChosen: evr.markRead\(evr.event\)/ { menu = 1 }
+       /onMarkRead: .*root.markEventRead\(ev\)/ { handler = 1 }
+       /if \(!ev.read\) root.markEventRead\(ev\)/ { details = 1 }
+       END { exit !(menu && handler && details) }' "$window"
+
 finish
