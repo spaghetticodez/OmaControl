@@ -859,11 +859,10 @@ PanelWindow {
   }
 
   function loadStats(nm) {
-    if (!nm) { root.detailStats = null; return }
-    root.detailStatsBusy = true
-    statsProc.command = ["/usr/bin/timeout", "-k", "2", "8", "/bin/sh", root.runnerPath, "/bin/sh",
-      Qt.resolvedUrl("backend/app-stats.sh").toString().replace("file://", ""), nm]
-    statsProc.running = true
+    root.detailStats = null
+    root.detailStatsBusy = !!nm
+    Model.requestDetail(statsProc, nm ? ["/usr/bin/timeout", "-k", "2", "8", "/bin/sh", root.runnerPath, "/bin/sh",
+      Qt.resolvedUrl("backend/app-stats.sh").toString().replace("file://", ""), nm] : null)
   }
 
   // Open the details panel for a named app by looking it up in the same
@@ -886,12 +885,10 @@ PanelWindow {
 
   function loadEventContext(ev) {
     root.eventCtx = null
-    root.eventCtxBusy = true
-    var args = ["/usr/bin/timeout", "-k", "2", "8", "/bin/sh", root.runnerPath, "/bin/sh",
+    root.eventCtxBusy = !!ev
+    Model.requestDetail(eventCtxProc, ev ? ["/usr/bin/timeout", "-k", "2", "8", "/bin/sh", root.runnerPath, "/bin/sh",
                 Qt.resolvedUrl("backend/event-context.sh").toString().replace("file://", ""),
-                "" + (ev && ev.ts ? ev.ts : 0), (ev && ev.app) || "", (ev && ev.kind) || ""]
-    eventCtxProc.command = args
-    eventCtxProc.running = true
+                "" + (ev.ts || 0), ev.app || "", ev.kind || ""] : null)
   }
 
   function isBarPref(id) { return (root.barPrefs.stats || []).indexOf(id) >= 0 }
@@ -951,22 +948,17 @@ PanelWindow {
   }
 
   function loadNet(nm) {
-    if (!nm) { root.detailNet = null; return }
-    root.detailNetBusy = true
-    netProc.command = ["/usr/bin/timeout", "-k", "2", "8", "/bin/sh", root.runnerPath, "/bin/sh",
-      Qt.resolvedUrl("backend/app-net.sh").toString().replace("file://", ""), nm]
-    netProc.running = true
+    root.detailNet = null
+    root.detailNetBusy = !!nm
+    Model.requestDetail(netProc, nm ? ["/usr/bin/timeout", "-k", "2", "8", "/bin/sh", root.runnerPath, "/bin/sh",
+      Qt.resolvedUrl("backend/app-net.sh").toString().replace("file://", ""), nm] : null)
   }
 
   function loadProcDetail(nm) {
-    if (!nm) {
-      root.procDetail = []
-      return
-    }
-    root.procDetailBusy = true
-    procDetailProc.command = ["/usr/bin/timeout", "-k", "2", "8", "/bin/sh", root.runnerPath, "/usr/bin/python3",
-      Qt.resolvedUrl("backend/process-detail.sh").toString().replace("file://", ""), nm]
-    procDetailProc.running = true
+    root.procDetail = []
+    root.procDetailBusy = !!nm
+    Model.requestDetail(procDetailProc, nm ? ["/usr/bin/timeout", "-k", "2", "8", "/bin/sh", root.runnerPath, "/usr/bin/python3",
+      Qt.resolvedUrl("backend/process-detail.sh").toString().replace("file://", ""), nm] : null)
   }
 
   function pidsFor(name) {
@@ -1126,8 +1118,8 @@ PanelWindow {
   function runBackend(script, args) {
     var full = ["/usr/bin/timeout", "-k", "2", "8", "/bin/sh", root.runnerPath, "/bin/sh",
                 Qt.resolvedUrl("backend/" + script).toString().replace("file://", "")].concat(args)
-    actionProc.command = full
-    actionProc.running = true
+    backendProc.queue = backendProc.queue.concat([full])
+    if (!backendProc.active) Model.nextAction(backendProc)
   }
   function markEventRead(ev) {
     if (!ev || (ev.source !== "event" && ev.source !== "privacy")) return
@@ -1251,64 +1243,61 @@ PanelWindow {
     clearEnvironment: true
     environment: root.trustedEnv
   }
-  Process {
+  component DetailReader: Process {
+    id: reader
+    required property var host
+    property bool active: false
+    property bool superseded: false
+    property var pending: null
+    property string reply: ""
+    signal received(var data)
+    clearEnvironment: true
+    environment: reader.host.trustedEnv
+    stdout: StdioCollector {
+      waitForEnd: true
+      onStreamFinished: reader.reply = reader.host.capText(text)
+    }
+    // Wait until both the output collector and Process have finished before
+    // reusing the command. An empty or invalid reply clears the busy flag too.
+    onExited: Qt.callLater(function() {
+      var text = reader.reply
+      reader.reply = ""
+      if (!Model.finishDetail(reader)) return
+      var data = null
+      try { data = JSON.parse(text) } catch (e) {}
+      reader.received(data)
+    })
+  }
+  DetailReader {
     id: statsProc
-    clearEnvironment: true
-    environment: root.trustedEnv
-    stdout: StdioCollector {
-      waitForEnd: true
-      onStreamFinished: {
-        root.detailStatsBusy = false
-        try {
-          var parsed = JSON.parse(root.capText(text))
-          root.detailStats = parsed && parsed.name ? parsed : null
-        } catch (e) { root.detailStats = null }
-      }
+    host: root
+    onReceived: function(data) {
+      root.detailStats = data && data.name ? data : null
+      root.detailStatsBusy = false
     }
   }
-  Process {
+  DetailReader {
     id: netProc
-    clearEnvironment: true
-    environment: root.trustedEnv
-    stdout: StdioCollector {
-      waitForEnd: true
-      onStreamFinished: {
-        root.detailNetBusy = false
-        try {
-          var parsed = JSON.parse(root.capText(text))
-          root.detailNet = parsed ? parsed : null
-        } catch (e) { root.detailNet = null }
-      }
+    host: root
+    onReceived: function(data) {
+      root.detailNet = data || null
+      root.detailNetBusy = false
     }
   }
-  Process {
+  DetailReader {
     id: procDetailProc
-    clearEnvironment: true
-    environment: root.trustedEnv
-    stdout: StdioCollector {
-      waitForEnd: true
-      onStreamFinished: {
-        root.procDetailBusy = false
-        try {
-          var parsed = JSON.parse(root.capText(text))
-          root.procDetail = (parsed && parsed.pids) ? parsed.pids : []
-        } catch (e) { root.procDetail = [] }
-      }
+    host: root
+    onReceived: function(data) {
+      root.procDetail = data && data.pids ? data.pids : []
+      root.procDetailBusy = false
     }
   }
-  Process {
+  DetailReader {
     id: eventCtxProc
-    clearEnvironment: true
-    environment: root.trustedEnv
-    stdout: StdioCollector {
-      waitForEnd: true
-      onStreamFinished: {
-        root.eventCtxBusy = false
-        try {
-          var parsed = JSON.parse(root.capText(text))
-          root.eventCtx = (parsed && parsed.ok) ? parsed : null
-        } catch (e) { root.eventCtx = null }
-      }
+    host: root
+    onReceived: function(data) {
+      root.eventCtx = data && data.ok ? data : null
+      root.eventCtxBusy = false
     }
   }
   Process {
@@ -1362,6 +1351,14 @@ PanelWindow {
               root.prefsPath, "merge", root.dataDir + "/metrics_prefs.json"]
     onStarted: Model.sendPrefs(metricsPrefsSaveProc)
     onExited: Qt.callLater(function() { Model.finishPrefs(metricsPrefsSaveProc) })
+  }
+  Process {
+    id: backendProc
+    clearEnvironment: true
+    environment: root.trustedEnv
+    property var queue: []
+    property bool active: false
+    onExited: Qt.callLater(function() { Model.nextAction(backendProc) })
   }
   Process {
     id: actionProc
@@ -2947,10 +2944,7 @@ PanelWindow {
     event: root.eventDetail
     z: 63
     anchors.fill: card
-    onEventChanged: {
-      if (root.eventDetail) root.loadEventContext(root.eventDetail)
-      else root.eventCtx = null
-    }
+    onEventChanged: root.loadEventContext(root.eventDetail)
     onClose: root.eventDetail = null
     onKill: function(name) { root.appAction("kill", name); root.eventDetail = null }
     onDisable: function(name) { root.disableApp(name); root.eventDetail = null }

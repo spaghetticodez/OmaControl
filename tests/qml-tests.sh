@@ -83,6 +83,54 @@ for (const [file, setters] of [[2, ['setBarShowBell', 'setBarPrefMode']], [3, ['
 }
 JS
   check_eq "prefs: QML queues just the edited fields, one bell writer" 0 "$?"
+  node - "$window" "$DIR/../Model.js" <<'JS'
+const fs = require('fs'), vm = require('vm'), assert = require('assert').strict;
+const src = fs.readFileSync(process.argv[2], 'utf8');
+const Model = {}, root = {runnerPath:'/runner'};
+vm.runInNewContext(fs.readFileSync(process.argv[3], 'utf8').replace(/^\.pragma library/m, ''), Model);
+const ctx = {root, Model, Qt:{resolvedUrl:s=>s}, actionProc:{}, backendProc:{queue:[], active:false}};
+function bind(name) {
+  const body = src.match(new RegExp('^  function ' + name + '\\([^]*?\\n  }', 'm'));
+  root[name] = vm.runInNewContext('(' + body[0] + ')', ctx);
+}
+bind('runBackend');
+root.runBackend('focus-browser.sh', []);
+root.runBackend('events.sh', ['read','42','privacy']);
+assert.equal(ctx.actionProc.command, undefined);
+assert.equal(ctx.backendProc.command.at(-1), 'backend/focus-browser.sh');
+Model.nextAction(ctx.backendProc);
+assert.equal(ctx.backendProc.command.slice(-4).join(' '), 'backend/events.sh read 42 privacy');
+assert.match(src, /id: backendProc\s+clearEnvironment: true\s+environment: root.trustedEnv/);
+assert.match(src, /id: actionProc[^}]*environment: root.guiEnv/);
+JS
+  check_eq "actions: preserve backend environment and order independently of file reveal" 0 "$?"
+  node - "$window" "$DIR/../Model.js" <<'JS'
+const fs = require('fs'), vm = require('vm'), assert = require('assert').strict;
+const src = fs.readFileSync(process.argv[2], 'utf8');
+const Model = {}, root = {runnerPath:'/runner'};
+vm.runInNewContext(fs.readFileSync(process.argv[3], 'utf8').replace(/^\.pragma library/m, ''), Model);
+for (const [fn, id, prop] of [['loadStats','statsProc','detailStats'], ['loadNet','netProc','detailNet'],
+                             ['loadProcDetail','procDetailProc','procDetail'], ['loadEventContext','eventCtxProc','eventCtx']]) {
+  const p = {active:false, queue:[]};
+  const ctx = {root, Model, Qt:{resolvedUrl:s=>s}, [id]:p};
+  const body = src.match(new RegExp('^  function ' + fn + '\\([^]*?\\n  }', 'm'));
+  const load = vm.runInNewContext('(' + body[0] + ')', ctx);
+  const input = s => fn === 'loadEventContext' ? {app:s,ts:123,kind:'test'} : s;
+  root[prop] = 'previous';
+  load(input('A')); load(input('B')); load(input('C'));
+  assert.notEqual(root[prop], 'previous');
+  assert.ok(p.command.includes('A'));
+  assert.equal(Model.finishDetail(p), false);
+  assert.ok(p.command.includes('C'));
+  assert.equal(Model.finishDetail(p), true);
+  load(input('D')); load(input('E')); load(null);
+  assert.equal(Model.finishDetail(p), false);
+  assert.equal(p.active, false);
+  assert.equal(root[prop + 'Busy'], false);
+}
+assert.match(src, /onEventChanged: root.loadEventContext\(root.eventDetail\)/);
+JS
+  check_eq "details: ignore late replies, run only latest selection and invalidate on close" 0 "$?"
 fi
 
 finish

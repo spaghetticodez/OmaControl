@@ -23,6 +23,37 @@ function finishPrefs(proc) {
   if (proc.pending && !proc.running) proc.running = true
 }
 
+// Mutations must run in order, even during the gap between process exit and
+// the deferred callback. Detail reads instead need only the last selection.
+function nextAction(proc) {
+  proc.active = proc.queue.length > 0
+  if (!proc.active) return
+  proc.command = proc.queue[0]
+  proc.queue = proc.queue.slice(1)
+  proc.running = true
+}
+
+function requestDetail(proc, command) {
+  if (proc.active) {
+    proc.superseded = true
+    proc.pending = command // null when the panel was closed
+  } else if (command) {
+    proc.active = true
+    proc.command = command
+    proc.running = true
+  }
+}
+
+function finishDetail(proc) {
+  var accept = !proc.superseded
+  var pending = proc.pending
+  proc.active = false
+  proc.superseded = false
+  proc.pending = null
+  if (pending) requestDetail(proc, pending)
+  return accept
+}
+
 // ---- formatting
 
 function fmtPct(v) {
