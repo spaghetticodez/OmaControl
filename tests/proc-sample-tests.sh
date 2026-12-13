@@ -135,7 +135,7 @@ for size in 20 19 1 0; do
     i=$((i - 1))
     mv "$P/$((5000000 + i))" "$T/"
   done
-  printf '0\n' >"$T/.omc_proc_min"
+  printf '0\n' >"$OMCONTROL_RUN_DIR/.omc_proc_min"
   run_interp "$ROOT/backend/collect.sh" >"$T/tick.json"
   python3 - "$T/tick.json" "$OMCONTROL_DB" "$size" <<'PY'
 import json, sqlite3, sys
@@ -149,14 +149,14 @@ done
 
 # 1 MiB rounds to 0.0% of 16 GiB. Keep measured RSS in new snapshots.
 fake_proc 5000020 Tiny 0 1 $((1048576 / PAGE)) 0
-printf '0\n' >"$T/.omc_proc_min"
+printf '0\n' >"$OMCONTROL_RUN_DIR/.omc_proc_min"
 run_interp "$ROOT/backend/collect.sh" >"$T/tick.json"
 check_eq "memory: measured RSS survives percentage rounding" '0.0|1.0' \
   "$(sqlite3 "$OMCONTROL_DB" "SELECT json_extract(procs,'\$[0].mem'),json_extract(procs,'\$[0].rss_mb') FROM proc_history ORDER BY ts DESC LIMIT 1;")"
 
 # Hold the minute gate closed: a new process must be visible immediately,
 # and an empty tick must not resurrect the last history row.
-printf '999999999\n' >"$T/.omc_proc_min"
+printf '999999999\n' >"$OMCONTROL_RUN_DIR/.omc_proc_min"
 fake_proc 5000021 Fresh 0 42 100 0
 run_interp "$ROOT/backend/collect.sh" >"$T/tick.json"
 window() { run_interp "$ROOT/backend/sample-json.sh" >"$T/window.json"; }

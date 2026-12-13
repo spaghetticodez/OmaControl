@@ -8,7 +8,7 @@
 #   * schema repair converges (tables, indexes, columns, user_version, WAL)
 #   * the collector exits 0 and emits parseable JSON with the core keys
 #   * a second run is equally clean (idempotent repair / steady state)
-#   * transient temp files are cleaned up (trap + TMPFILES)
+#   * transient files are created in the run dir and cleaned up
 #   * the standalone reader (sample-json.sh) still produces valid JSON
 #
 # Run via tests/run-tests.sh, or directly: ./tests/collector-tests.sh [sh|dash|bash --posix]
@@ -52,6 +52,42 @@ CREATE TABLE events (
   ts INTEGER, type TEXT, app TEXT, publisher TEXT, msg TEXT, read INTEGER DEFAULT 0
 );
 PRAGMA user_version=5;" 2>/dev/null
+
+# Check creation, not only leftovers: even a scratch file removed on EXIT
+# used to hit the persistent filesystem. Watch both paths during a cold tick.
+python3 - "$ROOT/backend/collect.sh" "$OMC_TEST_SH" <<'PY'
+import ctypes, os, pathlib, re, runpy, struct, subprocess, sys
+data = pathlib.Path(os.environ['OMCONTROL_DATA_DIR']) / 'scratch-check'
+data.mkdir(mode=0o700)
+run = data / 'run with spaces'
+run.mkdir(mode=0o700)
+os.environ.update(OMCONTROL_DATA_DIR=str(data), OMCONTROL_DB=str(data / 'history.db'), OMCONTROL_RUN_DIR=str(run))
+libc = ctypes.CDLL(None)
+fd = libc.inotify_init1(os.O_NONBLOCK)
+assert fd >= 0
+watch = [libc.inotify_add_watch(fd, os.fsencode(d), 0x100) for d in (data, run)]  # IN_CREATE
+assert min(watch) >= 0
+subprocess.run(sys.argv[2].split() + [sys.argv[1]], cwd=data, check=True, stdout=subprocess.DEVNULL)
+events = os.read(fd, 65536)
+os.close(fd)
+created = {wd: set() for wd in watch}
+while events:
+    wd, _, _, length = struct.unpack_from('iIII', events)
+    name = os.fsdecode(events[16:16+length].rstrip(b'\0'))
+    created[wd].add(re.sub(r'\.\d+$', '', name))
+    events = events[16+length:]
+scratch = {'.omc_cpu_pre', '.omc_cpu_post', '.omc_disk_pre', '.omc_disk_post',
+           '.omc_net_cur', '.omc_diskio', '.omc_ps', '.omc_proc_io_rate', '.omc_proc_swap',
+           '.omc_netprocs', '.cur_names_min', '.promote', 'apps_cand', '.omc_proc_min'}
+print('# cold tick: persistent scratch names:', len(created[watch[0]] & scratch))
+assert not (created[watch[0]] & scratch), created[watch[0]] & scratch
+assert scratch <= created[watch[1]], scratch - created[watch[1]]
+assert not any(re.search(r'\.\d+$', f.name) for f in run.iterdir())
+assert (run / '.last_names_min').exists() and (data / 'apps_seen').exists()
+net = runpy.run_path(str(pathlib.Path(sys.argv[1]).with_name('net-procs.py')))
+assert pathlib.Path(net['BASE']).parent == run
+PY
+check_eq "collect: scratch only in runtime storage, including paths with spaces" 0 "$?"
 
 run_interp "$ROOT/backend/collect.sh" >"$T/out1.json" 2>"$T/out1.err"
 rc1=$?
@@ -129,8 +165,8 @@ PID1_NAME=$(cat /proc/1/comm 2>/dev/null)
 q "$OMCONTROL_DB" "INSERT OR REPLACE INTO app_meta (name, publisher, verified, source, updated)
   VALUES ('omc-test-gone', 'Test', 1, 'pacman', strftime('%s','now')),
          ('$PID1_NAME', 'Test', 1, 'pacman', strftime('%s','now'));"
-printf '%s\n%s\n' "omc-test-gone" "$PID1_NAME" | LC_ALL=C sort -u >"$T/.last_names_min"
-echo 0 >"$T/.omc_proc_min"
+printf '%s\n%s\n' "omc-test-gone" "$PID1_NAME" | LC_ALL=C sort -u >"$OMCONTROL_RUN_DIR/.last_names_min"
+echo 0 >"$OMCONTROL_RUN_DIR/.omc_proc_min"
 run_interp "$ROOT/backend/collect.sh" >/dev/null 2>"$T/out4.err"
 check_eq "collect: app_exit logged for a vanished app" "1" \
   "$(q "$OMCONTROL_DB" "SELECT count(*) FROM events WHERE type='app_exit' AND app='omc-test-gone';")"
@@ -157,7 +193,7 @@ n = "omc-newapp-test"
 assert n not in names("na1.json"), "promoted on first sight"
 assert n in names("na2.json"), "not promoted on second sight"
 assert n not in names("na3.json"), "promoted twice"
-assert n in lines("apps_seen") and n not in lines("apps_cand"), "seen/cand lists"
+assert n in lines("apps_seen") and n not in lines("run/apps_cand"), "seen/cand lists"
 assert sum(1 for l in lines("new_apps.log") if l.endswith(" " + n)) == 1, "new_apps.log"
 PY
 check_eq "collect: new app promoted once, on its second tick" "0" "$?"
@@ -272,10 +308,12 @@ check_eq "spikes: failed metrics write reported" 1 "$?"
 q "$OMCONTROL_DB" "DROP TRIGGER reject_metric;
   INSERT INTO privacy_events(ts,device) VALUES (99,'camera'),(100,'camera'),(101,'camera');"
 printf '101 Demo  App\n99 Old\n100 Boundary\n' >"$T/new_apps.log"
-touch -d '2 hours ago' "$T/.omc_wal_on"
-printf '0\n' >"$T/.omc_proc_min"
+touch -d '2 hours ago' "$T/.omc_wal_on" "$OMCONTROL_RUN_DIR/.omc_ps.123" "$OMCONTROL_RUN_DIR/.omc_keep.123"
+printf '0\n' >"$OMCONTROL_RUN_DIR/.omc_proc_min"
 check_run "retention: tick at event cutoff" spike_tick $((1209600 + 100)) 10 90
 check_run "cleanup: leave the persistent WAL marker alone" test -f "$T/.omc_wal_on"
+check_run "cleanup: remove interrupted process scratch" test ! -e "$OMCONTROL_RUN_DIR/.omc_ps.123"
+check_run "cleanup: ignore unrelated run files" test -e "$OMCONTROL_RUN_DIR/.omc_keep.123"
 check_eq "retention: expired privacy rows only" '100,101' \
   "$(q "$OMCONTROL_DB" "SELECT group_concat(ts) FROM (SELECT ts FROM privacy_events WHERE device='camera' ORDER BY ts);")"
 check_eq "retention: expired launches only" '101 Demo  App

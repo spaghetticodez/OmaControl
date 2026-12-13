@@ -18,7 +18,7 @@ import time
 
 DATA_DIR = os.environ.get("OMCONTROL_DATA_DIR",
                           os.path.expanduser("~/.local/share/omcontrol"))
-BASE = os.path.join(DATA_DIR, ".omc_netprocs_base")
+BASE = os.path.join(os.environ.get("OMCONTROL_RUN_DIR") or DATA_DIR, ".omc_netprocs_base")
 
 # ss -tinp prints one header, then for each socket a one-line summary ending
 # in users:(("comm",pid=123,fd=4)) followed by an indented tcp_info block that

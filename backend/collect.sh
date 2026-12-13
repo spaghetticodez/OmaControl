@@ -24,7 +24,7 @@ NOW=$(/usr/bin/date +%s)
 # sample (parseCollect("") falls back to the previous payload).
 # The braces scope 2>/dev/null to the open: a bare `exec 9>f 2>/dev/null`
 # would also redirect the script's own stderr for the rest of the run.
-{ exec 9>"$DATA_DIR/.omc_collect.lock"; } 2>/dev/null || exit 0
+{ exec 9>>"$DATA_DIR/.omc_collect.lock"; } 2>/dev/null || exit 0
 flock -n 9 2>/dev/null || exit 0
 
 # Escape a value for embedding inside a JSON double-quoted string: backslash
@@ -64,26 +64,33 @@ rd() {
 #     built from an incomplete schema. ---
 if ! schema_repair "$DB" "$DATA_DIR"; then exit 1; fi
 
-D="$DATA_DIR"
-CPU_PRE="$D/.omc_cpu_pre.$$"
-CPU_POST="$D/.omc_cpu_post.$$"
-DS_PRE="$D/.omc_disk_pre.$$"
-DS_POST="$D/.omc_disk_post.$$"
-NET_CUR="$D/.omc_net_cur.$$"
-DISKIO="$D/.omc_diskio.$$"
-PS_FILE="$D/.omc_ps.$$"
-PROC_IO_RATE="$D/.omc_proc_io_rate.$$"
-PROC_SWAP="$D/.omc_proc_swap.$$"
-TMPFILES="$CPU_PRE $CPU_POST $DS_PRE $DS_POST $NET_CUR $DISKIO $PS_FILE $PROC_IO_RATE $PROC_SWAP $DATA_DIR/.cur_names_min.$$ $DATA_DIR/.promote.$$ $DATA_DIR/.seen.$$"
-trap 'rm -f -- $TMPFILES' EXIT INT TERM
-
 # --- Tick-to-tick sampling state. Rewritten every tick and meaningless after
 #     a reboot, so it lives on tmpfs (/run/user/<uid>) when available instead
 #     of wearing the disk; OMCONTROL_RUN_DIR overrides (tests). ---
 omc_run_dir
 RUN="$OMCONTROL_RUN_DIR"
+CPU_PRE="$RUN/.omc_cpu_pre.$$"
+CPU_POST="$RUN/.omc_cpu_post.$$"
+DS_PRE="$RUN/.omc_disk_pre.$$"
+DS_POST="$RUN/.omc_disk_post.$$"
+NET_CUR="$RUN/.omc_net_cur.$$"
+DISKIO="$RUN/.omc_diskio.$$"
+PS_FILE="$RUN/.omc_ps.$$"
+PROC_IO_RATE="$RUN/.omc_proc_io_rate.$$"
+PROC_SWAP="$RUN/.omc_proc_swap.$$"
 NET_STATE_NEW="$RUN/net.state.new.$$"
-TMPFILES="$TMPFILES $NET_STATE_NEW"
+NETPROCS_FILE="$RUN/.omc_netprocs.$$"
+CUR_NAMES="$RUN/.cur_names_min.$$"
+PROMOTE="$RUN/.promote.$$"
+# Keep the replacement for durable apps_seen on its own filesystem for rename.
+cleanup() {
+  rm -f -- "$CPU_PRE" "$CPU_POST" "$DS_PRE" "$DS_POST" "$NET_CUR" "$DISKIO" \
+    "$PS_FILE" "$PROC_IO_RATE" "$PROC_SWAP" "$NET_STATE_NEW" "$NETPROCS_FILE" \
+    "$CUR_NAMES" "$PROMOTE" "$DATA_DIR/.seen.$$" "$RUN/gpu0.xml.tmp.$$" \
+    "$RUN/gpu.info.tmp.$$" "$RUN/gpu.procs.tmp.$$" "$RUN/proc.live.tmp.$$"
+}
+trap cleanup EXIT
+trap 'exit 1' INT TERM
 
 # --- Top 20 processes by live CPU (+ per-process storage I/O rate) ---
 # proc-sample.py measures CPU-time deltas since the previous tick, like top.
@@ -455,7 +462,6 @@ if command -v "$NVIDIA_SMI" >/dev/null 2>&1; then
     case "$_v" in '' | *[!0-9]*) _v=0 ;; esac
     if [ ! -s "$GPUXML" ] || [ $((NOW - _v)) -gt 60 ]; then
       GPUXML_TMP="$GPUXML.tmp.$$"
-      TMPFILES="$TMPFILES $GPUXML_TMP"
       timeout 10 "$NVIDIA_SMI" -q -x -i 0 2>/dev/null >"$GPUXML_TMP"
       if [ -s "$GPUXML_TMP" ]; then
         mv "$GPUXML_TMP" "$GPUXML"
@@ -710,16 +716,15 @@ fi
 # --- Persist per-process snapshot once per minute (chart drill-down) + refresh
 #     app metadata (publisher/verified/desc; cached in app_meta) ---
 PROC_MIN=$((NOW / 60))
-rd "$DATA_DIR/.omc_proc_min"
+rd "$RUN/.omc_proc_min"
 case "$_v" in '' | *[!0-9]*) _v=0 ;; esac
 if [ "$PROC_MIN" -gt "$_v" ]; then
   PROC_TS=$((PROC_MIN * 60))
   omc_prune_launches "$((NOW - 1209600))" || exit 1
   # Prune stale temp files from past invocations that got killed mid-run.
-  find "$DATA_DIR" -maxdepth 1 -mmin +30 \
-    \( -name '.omc_*.[0-9]*' -o -name '.cur_names.*' -o -name '.cur_names_min.*' \
-    -o -name '.new_names.*' -o -name '.promote.*' -o -name '.fresh.*' \
-    -o -name '.seen.*' \) -delete 2>/dev/null
+  find "$DATA_DIR" "$RUN" -maxdepth 1 -type f -mmin +30 -regextype posix-extended \
+    -regex '.*/(\.omc_(cpu_pre|cpu_post|disk_pre|disk_post|net_cur|diskio|ps|proc_io_rate|proc_swap|netprocs)|\.(cur_names_min|promote|seen)|net\.state\.new|(gpu0\.xml|gpu\.info|gpu\.procs|proc\.live|\.omc_netprocs_base)\.tmp)\.[0-9]+' \
+    -delete 2>/dev/null
   PER_PROC_NET="1"
   if [ -f "$DATA_DIR/metrics_prefs.json" ] &&
     grep -q '"perProcNet"[[:space:]]*:[[:space:]]*\(false\|0\)' "$DATA_DIR/metrics_prefs.json" 2>/dev/null; then
@@ -731,8 +736,6 @@ if [ "$PROC_MIN" -gt "$_v" ]; then
   # Disabled via the "per-process network" toggle (metrics_prefs.json): the
   # ss dump is skipped and entries keep no nr/nt fields (the UI then hides
   # the per-proc net column entirely instead of showing zeroes).
-  NETPROCS_FILE="$D/.omc_netprocs.$$"
-  TMPFILES="$TMPFILES $NETPROCS_FILE"
   if [ "$PER_PROC_NET" = "1" ]; then
     OMCONTROL_DATA_DIR="$DATA_DIR" python3 "$SELF_DIR/net-procs.py" >"$NETPROCS_FILE" 2>/dev/null
   else
@@ -791,17 +794,17 @@ PY
   # or churning kernel worker threads).
   ps -eo comm --no-headers 2>/dev/null | sed 's/[[:space:]]*$//' |
     grep -vE '^(sh|bash|zsh|dash|fish|ps|pgrep|grep|awk|sed|sleep|cat|head|tail|true|false|tee|sort|uniq|comm|notify-send|xargs|find|rm|cp|mv|mkdir|dirname|basename|logout|timeout|omcontrol-poll|sd_notify|kworker.*|kthreadd|ksoftirqd|kswapd|kcompactd|khugepaged|kblockd|kdevtmpfs|khelper|writeback|jbd2|kcryptd|dmcrypt_write|oom_reaper|migration|watchdog|cpuhp|rcu|scsi_|usb_|irq/|ata_|xfs-|btrfs-|flush-|events_unbound|netns|kauditd|\[.*\]|systemd-udevd)$' |
-    sort -u >"$DATA_DIR/.cur_names_min.$$"
-  if [ -f "$DATA_DIR/.last_names_min" ]; then
+    sort -u >"$CUR_NAMES"
+  if [ -f "$RUN/.last_names_min" ]; then
     # Both lists are sort -u output under LC_ALL=C, so comm finds the exits
     # in one pass instead of one grep per name.
     # sql-ins.py (a python start) only runs when something actually exited.
-    EXITS=$(comm -23 "$DATA_DIR/.last_names_min" "$DATA_DIR/.cur_names_min.$$" |
+    EXITS=$(comm -23 "$RUN/.last_names_min" "$CUR_NAMES" |
       awk -v ts="$PROC_TS" '{ sub(/\r+$/, "") } NF { printf "event\t%s\tapp_exit\t%s\t\tApp closed: %s\t1\n", ts, $0, $0 }')
     [ -n "$EXITS" ] && printf '%s\n' "$EXITS" | OMCONTROL_DB="$DB" python3 "$SELF_DIR/sql-ins.py" 2>/dev/null
   fi
-  mv "$DATA_DIR/.cur_names_min.$$" "$DATA_DIR/.last_names_min"
-  echo "$PROC_MIN" >"$DATA_DIR/.omc_proc_min"
+  mv "$CUR_NAMES" "$RUN/.last_names_min"
+  echo "$PROC_MIN" >"$RUN/.omc_proc_min"
 fi
 
 # --- Downsampled history rolls moved out of the collector: collect.sh runs on
@@ -815,12 +818,11 @@ fi
 # lookups in awk replace the sort/comm passes over the seen and candidate
 # lists, and the seen list is only rewritten when something was promoted.
 SEEN_FILE="$DATA_DIR/apps_seen"
-CAND_FILE="$DATA_DIR/apps_cand"
+CAND_FILE="$RUN/apps_cand"
 NEWAPPS_LOG="$DATA_DIR/new_apps.log"
 : >>"$SEEN_FILE"
 : >>"$CAND_FILE"
 : >>"$NEWAPPS_LOG"
-PROMOTE="$DATA_DIR/.promote.$$"
 
 # Userspace processes only: kernel threads are kthreadd (pid 2) and its
 # children, zombies have no cmdline. One ps call, no per-process forks.
