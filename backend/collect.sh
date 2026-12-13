@@ -414,10 +414,10 @@ NVIDIA_SMI="${OMC_NVIDIA_SMI:-nvidia-smi}"
 # when there is none (no NVIDIA, unloaded driver, ...).
 GPU_PROC_MAP=/dev/null
 if command -v "$NVIDIA_SMI" >/dev/null 2>&1; then
-  GPU_LINE=$(timeout 10 "$NVIDIA_SMI" --query-gpu=utilization.gpu,memory.used,memory.total,temperature.gpu,power.draw,fan.speed,clocks.sm,utilization.encoder,utilization.decoder --format=csv,noheader,nounits 2>/dev/null)
-  # Last GPU's line; every field must be a plain number ("[N/A]",
-  # "[Not Supported]" and the like read as 0, so they can't break the JSON).
-  GPU_LINE=${GPU_LINE##*"$NL"}
+  # Pin both probes to the same adapter, including the XML process table.
+  GPU_LINE=$(timeout 10 "$NVIDIA_SMI" --query-gpu=utilization.gpu,memory.used,memory.total,temperature.gpu,power.draw,fan.speed,clocks.sm,utilization.encoder,utilization.decoder --format=csv,noheader,nounits -i 0 2>/dev/null)
+  # Every field must be a plain number ("[N/A]" and the like read as 0).
+  GPU_LINE=${GPU_LINE%%"$NL"*}
   if [ -n "$GPU_LINE" ]; then
     set -f
     OLDIFS=$IFS
@@ -447,15 +447,16 @@ if command -v "$NVIDIA_SMI" >/dev/null 2>&1; then
     # Tiered cadence: the utilization query above runs every tick; the full
     # -q -x dump (identity, clocks, link, the per-process table) is
     # expensive, so it is refreshed at most once a minute and parsed once
-    # per refresh into gpu.info / gpu.procs.
-    GPUXML="$RUN/gpu.xml"
+    # per refresh into gpu.info / gpu.procs. A separate XML filename forces
+    # a refresh of the old all-adapter cache on upgrade.
+    GPUXML="$RUN/gpu0.xml"
     GPUINFO="$RUN/gpu.info"
     rd "$RUN/gpu.t"
     case "$_v" in '' | *[!0-9]*) _v=0 ;; esac
     if [ ! -s "$GPUXML" ] || [ $((NOW - _v)) -gt 60 ]; then
-      GPUXML_TMP="$RUN/gpu.xml.tmp.$$"
+      GPUXML_TMP="$GPUXML.tmp.$$"
       TMPFILES="$TMPFILES $GPUXML_TMP"
-      timeout 10 "$NVIDIA_SMI" -q -x 2>/dev/null >"$GPUXML_TMP"
+      timeout 10 "$NVIDIA_SMI" -q -x -i 0 2>/dev/null >"$GPUXML_TMP"
       if [ -s "$GPUXML_TMP" ]; then
         mv "$GPUXML_TMP" "$GPUXML"
         echo "$NOW" >"$RUN/gpu.t"
@@ -524,7 +525,7 @@ if command -v "$NVIDIA_SMI" >/dev/null 2>&1; then
         mv "$GPUINFO.tmp.$$" "$GPUINFO" && mv "$RUN/gpu.procs.tmp.$$" "$RUN/gpu.procs"
       rm -f "$GPUINFO.tmp.$$" "$RUN/gpu.procs.tmp.$$"
     fi
-    if [ -s "$GPUINFO" ]; then
+    if [ -s "$GPUXML" ] && [ -s "$GPUINFO" ]; then
       {
         IFS= read -r GPU_NAME
         IFS= read -r GPU_DRIVER
@@ -674,7 +675,7 @@ PROCS=$(awk '
 
 # --- Persist sample, prune old data, and record metric spikes all in ONE
 #     sqlite3 call (was 5 separate invocations per tick). ---
-SQL="INSERT OR REPLACE INTO metrics (ts, cpu_pct, mem_used_mb, mem_total_mb, gpu_pct, gpu_temp, cpu_temp, proc_count, disk_pct, disk_io, disk_r, disk_w, net_rx_bytes, net_tx_bytes) VALUES ($NOW, $CPU_PCT, $MEM_USED_MB, $MEM_TOTAL_MB, $GPU_PCT, $GPU_TEMP, $CPU_TEMP, $PROC_COUNT, $DISK_MAX_PCT, $DISK_IO_TOT, $DISK_R_TOT, $DISK_W_TOT, $NET_TOT_RX, $NET_TOT_TX);
+SQL="INSERT OR REPLACE INTO metrics (ts, cpu_pct, mem_used_mb, mem_total_mb, gpu_pct, gpu_mem_mb, gpu_temp, cpu_temp, proc_count, disk_pct, disk_io, disk_r, disk_w, net_rx_bytes, net_tx_bytes) VALUES ($NOW, $CPU_PCT, $MEM_USED_MB, $MEM_TOTAL_MB, $GPU_PCT, $GPU_MEM, $GPU_TEMP, $CPU_TEMP, $PROC_COUNT, $DISK_MAX_PCT, $DISK_IO_TOT, $DISK_R_TOT, $DISK_W_TOT, $NET_TOT_RX, $NET_TOT_TX);
 DELETE FROM metrics WHERE ts < $NOW - 604800;
 DELETE FROM proc_history WHERE ts < $NOW - 86400;
 DELETE FROM events WHERE ts < $NOW - 1209600;"

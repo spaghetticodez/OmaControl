@@ -127,6 +127,36 @@ assert b["gpu_bus"] == "0000:01:00.0", b["gpu_bus"]
 PY
 check_eq "gpu (valid): cached identity fields match the fresh parse" "0" "$?"
 
+# A second adapter has different counters and its own process table. As
+# with nvidia-smi, an explicit index limits both the CSV and the XML.
+cat >"$T/two-gpus" <<STUB
+#!/bin/sh
+case " \$* " in
+  *' -i 0 '*) exec "$STUB_VALID" "\$@" ;;
+esac
+case "\$1" in
+  --query-gpu*) printf '%s' '$CSV_VALID'; printf '12, 777, 4096, 34.18, 30, 0, 900, 0, 0\n' ;;
+  -q*) printf '%s' '${XML_VALID%</nvidia_smi_log>*}<gpu id="00000000:02:00.0">
+    <product_name>Second GPU</product_name>
+    <process_info>
+      <pid>5000001</pid>
+      <used_memory>777 MiB</used_memory>
+    </process_info>
+  </gpu>
+</nvidia_smi_log>' ;;
+esac
+STUB
+chmod +x "$T/two-gpus"
+run_collect "$T/two-gpus" multi
+python3 - "$D/out.json" <<'PY'
+import json, sys
+d = json.load(open(sys.argv[1]))
+assert (d['gpu_name'], d['gpu_pct'], d['gpu_mem_mb']) == ('NVIDIA GeForce GTX 1650', 95, 2048)
+PY
+check_eq "gpu (multi): identity and measurements belong to GPU 0" 0 "$?"
+check_eq "gpu (multi): exclude GPU 1 processes" 0 "$(wc -c <"$D/run/gpu.procs" | tr -d ' ')"
+check_eq "gpu (multi): selected VRAM persisted" 2048 "$(q "$D/history.db" 'SELECT gpu_mem_mb FROM metrics;')"
+
 # --- scenario 1b: fields nvidia-smi can't report ----------------------------
 STUB_NA=$(make_stub na ' [N/A], 512, 8192, 41, [Not Supported], [N/A], 300, 0, 0\n' "$XML_VALID")
 run_collect "$STUB_NA" na
