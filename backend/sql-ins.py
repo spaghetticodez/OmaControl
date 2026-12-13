@@ -23,7 +23,7 @@ import os
 import sqlite3
 import sys
 
-from omc_prefs import DEVICE_TO_SENS, KIND_TO_SENS, normalize_mode
+from omc_prefs import DEVICE_TO_SENS, KIND_TO_SENS, alerts_enabled, normalize_mode
 
 DB = os.environ.get("OMCONTROL_DB") or os.path.expanduser(
     "~/.local/share/omcontrol/history.db")
@@ -85,18 +85,6 @@ def _alert_prefs():
     return d
 
 
-def _enabled(prefs):
-    """accepts true,1,yes,on / false,0,no,off; missing defaults to True"""
-    v = prefs.get("enabled", True)
-    if isinstance(v, bool):
-        return v
-    if isinstance(v, (int, float)):
-        return v != 0
-    if isinstance(v, str):
-        return v.strip().lower() not in ("0", "false", "no", "off", "")
-    return bool(v)
-
-
 def alert_mode(sens, prefs):
     v = (prefs.get("types") or {}).get(sens)
     return normalize_mode(v, sens)
@@ -137,7 +125,7 @@ def main():
             con.execute(stmt)
         cur = con.cursor()
         prefs = _alert_prefs()
-        toasting = _enabled(prefs)
+        toasting = alerts_enabled(prefs)
         ev_toast = []
         priv_toast = []
         events = []

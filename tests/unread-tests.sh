@@ -55,4 +55,14 @@ echo '{"enabled": true, "types": {"New App Launch": "none"}}' >"$OMCONTROL_ALERT
 check_eq "unread: a prefs change invalidates the cache" \
   '{"count": 0, "color": "dim"}' "$(run)"
 
+printf '%s\n' '{"types":{"New App Launch":false}}' >"$OMCONTROL_ALERT_PREFS"
+check_eq "unread: legacy false silences launches" '{"count": 0, "color": "dim"}' "$(run)"
+printf '%s\n' '{"types":{"New App Launch":true}}' >"$OMCONTROL_ALERT_PREFS"
+check_eq "unread: legacy true enables launches" '{"count": 1, "color": "green"}' "$(run)"
+printf '%s\n' '{"enabled":"OFF","types":{"New App Launch":"notify"}}' >"$OMCONTROL_ALERT_PREFS"
+check_eq "unread: master off matches toast gating" '{"count": 0, "color": "dim"}' "$(run)"
+printf '0\n' >"$T/events_lastread_ts"
+printf '%s\n' '{"types":{"Mic or Cam Access":false,"New App Launch":true}}' >"$OMCONTROL_ALERT_PREFS"
+check_eq "unread: legacy false privacy rows do not raise priority" '{"count": 1, "color": "green"}' "$(run)"
+
 finish

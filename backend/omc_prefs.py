@@ -23,6 +23,14 @@ import tempfile
 MODE_LEGACY_TOAST = ("New App Launch",)
 
 
+def alerts_enabled(prefs):
+    """Use the same master switch for the bell and desktop toasts."""
+    v = prefs.get("enabled", True)
+    if isinstance(v, str):
+        return v.strip().lower() not in ("0", "false", "no", "off", "")
+    return bool(v)
+
+
 def normalize_mode(v, sens):
     if v is True:
         return "toast" if sens in MODE_LEGACY_TOAST else "notify"

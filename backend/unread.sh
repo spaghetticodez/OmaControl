@@ -38,13 +38,13 @@ OUT=$(
   OMC_BACKEND="$BACKEND" python3 - "$DB" "$PREFS" <<'PY'
 import json, os, sqlite3, sys
 sys.path.insert(0, os.environ["OMC_BACKEND"])
-from omc_prefs import DEVICE_TO_SENS, KIND_TO_SENS
+from omc_prefs import DEVICE_TO_SENS, KIND_TO_SENS, alerts_enabled, normalize_mode
 db, prefs_path = sys.argv[1], sys.argv[2]
 try:
     prefs = json.load(open(prefs_path))
 except Exception:
     prefs = {"enabled": True, "types": {}}
-if prefs.get("enabled") is False:
+if not isinstance(prefs, dict) or not alerts_enabled(prefs):
     print(json.dumps({"count": 0, "color": "dim"}))
     raise SystemExit
 types = prefs.get("types", {})
@@ -72,7 +72,7 @@ try:
 
     def add(sens, c, tok):
         global top, total
-        if not sens or types.get(sens, "none") == "none":
+        if not sens or normalize_mode(types.get(sens), sens) == "none":
             return
         total += c
         if PRIORITY.index(tok) < PRIORITY.index(top):
