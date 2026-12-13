@@ -50,6 +50,29 @@ run_interp "$AP" set-threshold cpu_pct abc >/dev/null 2>&1
 [ "$?" -ne 0 ]
 check_eq "set-threshold non-numeric: rejected" "0" "$?"
 
+# Non-finite values must not break Qt JSON parsing or the hold timer.
+for value in 1e500 Infinity NaN 0 -1; do
+  run_interp "$AP" set-threshold hold "$value" >/dev/null 2>&1
+  check_eq "threshold: reject $value" 1 "$?"
+done
+export OMCONTROL_RUN_DIR="$T/run"
+printf '%s\n' '{"profile":"severe","thresholds":{"hold":1e500,"cpu_pct":-1,"mem_pct":70.5,"gpu_pct":true,"gpu_temp":NaN}}' >"$P"
+run_interp "$ROOT/backend/collect.sh" >"$T/tick.json"
+run_interp "$ROOT/backend/sample-json.sh" >"$T/window.json"
+run_interp "$AP" get >"$T/get.json"
+python3 - "$T" <<'PY'
+import json, pathlib, sys
+root = pathlib.Path(sys.argv[1])
+for path in ('tick.json', 'window.json', 'get.json'):
+    data = json.loads((root / path).read_text())
+    json.dumps(data, allow_nan=False)
+    th = data['resolved_thresholds' if path == 'get.json' else 'alert_thresholds']
+    assert (th['hold'], th['cpu_pct'], th['mem_pct'], th['gpu_pct'], th['gpu_temp']) == (60, 80, 70.5, 70, 78), th
+    if path != 'tick.json':
+        assert data.get('alert_prefs', data)['thresholds'] == {'mem_pct': 70.5}
+PY
+check_eq "threshold: corrupt stored values fall back per metric; both payloads and get stay valid" 0 "$?"
+
 # --- corruption quarantine -------------------------------------------------
 printf '{broken' >"$P"
 run_interp "$AP" get >"$T/corrupt.json" 2>"$T/corrupt.err"

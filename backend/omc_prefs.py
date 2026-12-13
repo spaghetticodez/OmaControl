@@ -16,6 +16,7 @@ home for that, plus the resource-threshold model:
 """
 
 import json
+import math
 import os
 import tempfile
 
@@ -103,13 +104,21 @@ THRESHOLD_KEYS = tuple(sorted(PROFILES["medium"].keys()))
 
 def valid_threshold(key, value):
     """A threshold value is a finite positive number of a known metric."""
-    if key not in PROFILES["medium"]:
+    if key not in PROFILES["medium"] or isinstance(value, bool):
         return False
     try:
         v = float(value)
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError):
         return False
-    return v > 0 and v == v  # NaN rejects itself
+    return math.isfinite(v) and v > 0
+
+
+def threshold_overrides(prefs):
+    """Keep valid siblings when a stored override is unusable."""
+    overrides = prefs.get("thresholds")
+    if not isinstance(overrides, dict):
+        return {}
+    return {k: float(v) for k, v in overrides.items() if valid_threshold(k, v)}
 
 
 def resolve_thresholds(d):
@@ -119,14 +128,8 @@ def resolve_thresholds(d):
     shares one fallback constant even when the file cannot be read.
     """
     prefs = d if isinstance(d, dict) else {}
-    profile = prefs.get("profile", PROFILE_DEFAULT)
-    base = dict(PROFILES.get(profile, PROFILES[PROFILE_DEFAULT]))
-    for k, v in (prefs.get("thresholds") or {}).items():
-        if k in base:
-            try:
-                base[k] = float(v)
-            except (TypeError, ValueError):
-                pass
+    base = dict(PROFILES[alert_profile(prefs)])
+    base.update(threshold_overrides(prefs))
     return base
 
 
@@ -135,7 +138,7 @@ def alert_profile(d):
     if not isinstance(d, dict):
         return PROFILE_DEFAULT
     p = d.get("profile", PROFILE_DEFAULT)
-    return p if p in PROFILES else PROFILE_DEFAULT
+    return p if isinstance(p, str) and p in PROFILES else PROFILE_DEFAULT
 
 
 # ---- alert_prefs.json access --------------------------------------------
@@ -185,15 +188,10 @@ def load_alert_prefs(path):
     d.setdefault("enabled", True)
     d.setdefault("types", {})
     d.setdefault("charts", {})
-    profile = d.get("profile", PROFILE_DEFAULT)
-    if profile not in PROFILES:
-        d["profile"] = PROFILE_DEFAULT
-        profile = PROFILE_DEFAULT
-        changed = True
-    else:
-        changed = False
+    profile = alert_profile(d)
+    changed = d.get("profile", PROFILE_DEFAULT) != profile
     d["profile"] = profile
-    d.setdefault("thresholds", {})
+    d["thresholds"] = threshold_overrides(d)
     changed = _normalize_types(d, changed)
     return d, changed
 
@@ -214,7 +212,7 @@ def save_alert_prefs(path, d):
     fd, tmp = tempfile.mkstemp(prefix=".alert_prefs.", suffix=".tmp", dir=directory)
     try:
         with os.fdopen(fd, "w", encoding="utf-8") as f:
-            json.dump(d, f, indent=2)
+            json.dump(d, f, indent=2, allow_nan=False)
             f.flush()
             os.fsync(f.fileno())
         os.rename(tmp, path)

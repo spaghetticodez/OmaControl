@@ -48,7 +48,7 @@ if ACTION == "get":
     resolved = resolve_thresholds(d)
     out = dict(d)
     out["resolved_thresholds"] = {k: float(v) for k, v in resolved.items()}
-    print(json.dumps(out))
+    print(json.dumps(out, allow_nan=False))
 elif ACTION == "reset":
     d, _ = load_alert_prefs(p)
     d["profile"] = "medium"
@@ -76,7 +76,7 @@ elif ACTION == "set-threshold":
     metric = TYPE
     value = sys.argv[4] if len(sys.argv) > 4 else ""
     if not valid_threshold(metric, value):
-        print("metric must be one of: %s" % " ".join(THRESHOLD_KEYS), file=sys.stderr)
+        print("expected a finite positive value for one of: %s" % " ".join(THRESHOLD_KEYS), file=sys.stderr)
         sys.exit(1)
     d, _ = load_alert_prefs(p)
     d.setdefault("thresholds", {})

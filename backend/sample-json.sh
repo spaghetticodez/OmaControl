@@ -168,11 +168,14 @@ _TH_DEFAULTS = {"cpu_pct": 90, "mem_pct": 85, "gpu_pct": 80, "cpu_temp": 85,
                 "gpu_temp": 85, "proc_cpu_pct": 80, "proc_mem_pct": 30,
                 "hold": 90}
 try:
-    from omc_prefs import alert_profile, resolve_thresholds
+    from omc_prefs import alert_profile, resolve_thresholds, threshold_overrides
     _prefsobj = json.loads(os.environ.get("OMC_PREFS", "{}") or "{}")
+    # The window receives both the editable overrides and the resolved values.
+    _prefsobj["thresholds"] = threshold_overrides(_prefsobj)
     TH = resolve_thresholds(_prefsobj)
     ALERT_PROFILE = alert_profile(_prefsobj)
 except Exception:
+    _prefsobj = {}
     TH = dict(_TH_DEFAULTS)
     ALERT_PROFILE = "medium"
 TH_HOLD = int(float(TH.get("hold", 90)))
@@ -493,7 +496,7 @@ print(json.dumps({
     "catalog": catalog,
     "alerts": alerts,
     "events": events,
-    "alert_prefs": jload(os.environ.get("OMC_PREFS", "{}"), {}),
+    "alert_prefs": _prefsobj,
     "alert_profile": ALERT_PROFILE,
     "alert_thresholds": {k: float(v) for k, v in TH.items()},
     "disabled": disabled,
