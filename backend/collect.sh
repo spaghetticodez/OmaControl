@@ -675,16 +675,18 @@ SPC=$(printf "%d" "${CPU_PCT%.*}" 2>/dev/null)
 [ -z "$SPC" ] && SPC=0
 if [ "$SPC" -ge 95 ]; then
   SQL="$SQL
-INSERT INTO events (ts, type, app, publisher, msg) VALUES ($NOW, 'cpu_spike', '', '', 'CPU peaked at $CPU_PCT%')
+INSERT INTO events (ts, type, app, publisher, msg)
+  SELECT $NOW, 'cpu_spike', '', '', 'CPU peaked at $CPU_PCT%'
   WHERE NOT EXISTS (SELECT 1 FROM events WHERE type='cpu_spike' AND ts > $NOW - 30);"
 fi
 SMM=$((MEM_TOTAL_KB > 0 ? (MEM_TOTAL_KB - MEM_AVAIL_KB) * 100 / MEM_TOTAL_KB : 0))
 if [ "$SMM" -ge 92 ]; then
   SQL="$SQL
-INSERT INTO events (ts, type, app, publisher, msg) VALUES ($NOW, 'mem_spike', '', '', 'Memory peaked at $SMM%')
+INSERT INTO events (ts, type, app, publisher, msg)
+  SELECT $NOW, 'mem_spike', '', '', 'Memory peaked at $SMM%'
   WHERE NOT EXISTS (SELECT 1 FROM events WHERE type='mem_spike' AND ts > $NOW - 30);"
 fi
-sqlite3 -cmd ".timeout 1500" "$DB" <<SQL 2>/dev/null
+sqlite3 -bail -cmd ".timeout 1500" "$DB" <<SQL 2>/dev/null || exit 1
 $SQL
 SQL
 

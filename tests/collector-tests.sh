@@ -194,4 +194,29 @@ else
   fail "collect: wrote to the isolated data directory only"
 fi
 
+# Pin only the input readings and clock in a throwaway collector. Exercise
+# the real SQL batch without stressing the host or sleeping for the cooldown.
+mkdir "$T/spikes"
+for helper in "$ROOT"/backend/*.sh "$ROOT"/backend/*.py; do
+  [ "${helper##*/}" = collect.sh ] || ln -s "$helper" "$T/spikes/"
+done
+awk '/^SQL="INSERT OR REPLACE INTO metrics/ {
+  print "NOW=$TEST_TS CPU_PCT=$TEST_CPU MEM_TOTAL_KB=100 MEM_AVAIL_KB=$TEST_AVAIL"
+} { print }' "$ROOT/backend/collect.sh" >"$T/spikes/collect.sh"
+export OMCONTROL_DB="$T/spikes.db"
+spike_tick() { TEST_TS=$1 TEST_CPU=$2 TEST_AVAIL=$3 run_interp "$T/spikes/collect.sh" >/dev/null; }
+spikes() { q "$OMCONTROL_DB" "SELECT count(*) FROM events WHERE type='$1';"; }
+check_run "spikes: below both thresholds" spike_tick 1000 94.9 9
+check_eq "spikes: no early events" '0:0' "$(spikes cpu_spike):$(spikes mem_spike)"
+check_run "spikes: both thresholds reached" spike_tick 1001 95.0 8
+check_eq "spikes: CPU recorded" 1 "$(spikes cpu_spike)"
+check_eq "spikes: memory recorded" 1 "$(spikes mem_spike)"
+check_run "spikes: still hot" spike_tick 1030 99.0 2
+check_eq "spikes: cooldown suppresses duplicates" '1:1' "$(spikes cpu_spike):$(spikes mem_spike)"
+check_run "spikes: cooldown elapsed" spike_tick 1031 99.0 2
+check_eq "spikes: record again after 30 seconds" '2:2' "$(spikes cpu_spike):$(spikes mem_spike)"
+q "$OMCONTROL_DB" "CREATE TRIGGER reject_metric BEFORE INSERT ON metrics BEGIN SELECT RAISE(FAIL,'fixture'); END;"
+spike_tick 1032 10.0 90 2>"$T/write.err"
+check_eq "spikes: failed metrics write reported" 1 "$?"
+
 finish
