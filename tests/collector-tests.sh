@@ -223,6 +223,26 @@ check_eq "context: inclusive 300-second boundary" 99.0 "$(context_cpu 1600)"
 check_eq "context: no stale sample" absent "$(context_cpu 1601)"
 check_eq "context: no distant future sample" absent "$(context_cpu 699)"
 
+# Independent resets, unequal intervals, and a cross-bucket interval.
+base=$((($(date +%s) / 900 - 1) * 900))
+sqlite3 "$OMCONTROL_DB" "DELETE FROM metrics;
+  INSERT INTO metrics(ts,net_rx_bytes,net_tx_bytes,mem_total_mb,mem_used_mb) VALUES
+  ($base,   9000000,8000000,100,10),
+  ($base+2, 9002048,8004096,100,10),
+  ($base+4,       0,8008192,100,10),
+  ($base+8,   10240,      0,100,10),
+  ($base+10,  14336,   4096,100,10);"
+printf '0\n' >"$OMCONTROL_DB.rolls.stamp"
+run_interp "$ROOT/backend/sample-json.sh" >"$T/rolls.json"
+python3 - "$T/rolls.json" <<'PY'
+import json, sys
+sample = json.load(open(sys.argv[1]))
+for key in ('history_1h', 'history_6h', 'history_1d'):
+    rates = [(r['rx'], r['tx']) for r in sample[key]]
+    assert rates == [(2, 2)] * (2 if key == 'history_1h' else 1), (key, rates)
+PY
+check_eq "history: time-weight adjacent deltas, skip each reset independently" 0 "$?"
+
 # Pin only the input readings and clock in a throwaway collector. Exercise
 # the real SQL batch without stressing the host or sleeping for the cooldown.
 mkdir "$T/spikes"

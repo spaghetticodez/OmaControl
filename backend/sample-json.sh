@@ -45,7 +45,7 @@ MEM=$((MEM_USED * 100 / MEM_TOTAL))
 # cached on disk; the cache is also the source between recomputes.
 ROLL_BASE="${DB}.rolls"
 ROLL_STAMP="$ROLL_BASE.stamp"
-ROLL_CACHE="$ROLL_BASE.v4"
+ROLL_CACHE="$ROLL_BASE.v5"
 ROLLS_LAST=0
 [ -f "$ROLL_STAMP" ] && ROLLS_LAST=$(cat "$ROLL_STAMP" 2>/dev/null || echo 0)
 ROLLS_AGE=$((NOW - ${ROLLS_LAST:-0}))
@@ -58,35 +58,43 @@ if [ "$ROLLS_AGE" -lt 30 ] && [ -f "$ROLL_CACHE" ]; then
   [ -z "$H6" ] && H6="[]"
   [ -z "$H1D" ] && H1D="[]"
 else
+  # Count each interval once, in its ending bucket. A reset or missing
+  # counter invalidates only that direction's bytes AND elapsed seconds.
+  RX_RATE='total(dr) FILTER (WHERE dr>=0) / sum(dt) FILTER (WHERE dr>=0) / 1024'
+  TX_RATE='total(dw) FILTER (WHERE dw>=0) / sum(dt) FILTER (WHERE dw>=0) / 1024'
   ROLLS_OUT=$(
     sqlite3 -cmd ".timeout 3000" "$DB" <<SQL 2>/dev/null
+PRAGMA temp_store=MEMORY;
+CREATE TEMP TABLE intervals AS
+SELECT ts, cpu_pct, mem_used_mb, mem_total_mb, gpu_pct, proc_count, disk_io, cpu_temp, gpu_temp,
+       ts - lag(ts) OVER w AS dt,
+       net_rx_bytes - lag(net_rx_bytes) OVER w AS dr,
+       net_tx_bytes - lag(net_tx_bytes) OVER w AS dw
+FROM metrics WHERE ts > $NOW - 86400 WINDOW w AS (ORDER BY ts);
 SELECT '[' || group_concat(json_object('ts', ts, 'cpu', cpu, 'mem_pct', mem, 'gpu', gpu, 'procs', procs, 'disk', disk, 'rx', rx, 'tx', tx, 'ctemp', ctemp, 'gtemp', gtemp)) || ']'
 FROM (SELECT (ts/10)*10 as ts, avg(cpu_pct) as cpu,
              round(avg(mem_used_mb) * 100.0 / avg(mem_total_mb)) as mem,
              avg(gpu_pct) as gpu, round(avg(proc_count)) as procs,
              round(avg(disk_io)) as disk,
              avg(cpu_temp) as ctemp, avg(gpu_temp) as gtemp,
-             (max(net_rx_bytes) - min(net_rx_bytes)) / nullif(max(ts) - min(ts), 0) / 1024 as rx,
-             (max(net_tx_bytes) - min(net_tx_bytes)) / nullif(max(ts) - min(ts), 0) / 1024 as tx
-      FROM metrics WHERE ts > $NOW - 3600 GROUP BY ts/10 ORDER BY ts);
+             round($RX_RATE, 1) as rx, round($TX_RATE, 1) as tx
+      FROM intervals WHERE ts > $NOW - 3600 GROUP BY ts/10 ORDER BY ts);
 SELECT '[' || group_concat(json_object('ts', ts, 'cpu', cpu, 'mem_pct', mem, 'gpu', gpu, 'procs', procs, 'disk', disk, 'rx', rx, 'tx', tx, 'ctemp', ctemp, 'gtemp', gtemp)) || ']'
 FROM (SELECT (ts/300)*300 as ts, avg(cpu_pct) as cpu,
              round(avg(mem_used_mb) * 100.0 / avg(mem_total_mb)) as mem,
              avg(gpu_pct) as gpu, round(avg(proc_count)) as procs,
              round(avg(disk_io)) as disk,
              avg(cpu_temp) as ctemp, avg(gpu_temp) as gtemp,
-             round((max(net_rx_bytes) - min(net_rx_bytes)) / nullif(max(ts) - min(ts), 0) / 1024) as rx,
-             round((max(net_tx_bytes) - min(net_tx_bytes)) / nullif(max(ts) - min(ts), 0) / 1024) as tx
-      FROM metrics WHERE ts > $NOW - 21600 GROUP BY ts/300 ORDER BY ts);
+             round($RX_RATE) as rx, round($TX_RATE) as tx
+      FROM intervals WHERE ts > $NOW - 21600 GROUP BY ts/300 ORDER BY ts);
 SELECT '[' || group_concat(json_object('ts', ts, 'cpu', cpu, 'mem_pct', mem, 'gpu', gpu, 'procs', procs, 'disk', disk, 'rx', rx, 'tx', tx, 'ctemp', ctemp, 'gtemp', gtemp)) || ']'
 FROM (SELECT (ts/900)*900 as ts, avg(cpu_pct) as cpu,
              round(avg(mem_used_mb) * 100.0 / avg(mem_total_mb)) as mem,
              avg(gpu_pct) as gpu, round(avg(proc_count)) as procs,
              round(avg(disk_io)) as disk,
              avg(cpu_temp) as ctemp, avg(gpu_temp) as gtemp,
-             round((max(net_rx_bytes) - min(net_rx_bytes)) / nullif(max(ts) - min(ts), 0) / 1024) as rx,
-             round((max(net_tx_bytes) - min(net_tx_bytes)) / nullif(max(ts) - min(ts), 0) / 1024) as tx
-      FROM metrics WHERE ts > $NOW - 86400 GROUP BY ts/900 ORDER BY ts);
+             round($RX_RATE) as rx, round($TX_RATE) as tx
+      FROM intervals GROUP BY ts/900 ORDER BY ts);
 SQL
   )
   H1=$(printf '%s\n' "$ROLLS_OUT" | sed -n '1p')
