@@ -131,6 +131,48 @@ for (const [fn, id, prop] of [['loadStats','statsProc','detailStats'], ['loadNet
 assert.match(src, /onEventChanged: root.loadEventContext\(root.eventDetail\)/);
 JS
   check_eq "details: ignore late replies, run only latest selection and invalidate on close" 0 "$?"
+  node - "$window" "$DIR/../Model.js" <<'JS'
+const fs = require('fs'), vm = require('vm'), assert = require('assert').strict;
+const src = fs.readFileSync(process.argv[2], 'utf8'), Model = {};
+vm.runInNewContext(fs.readFileSync(process.argv[3], 'utf8').replace(/^\.pragma library/m, ''), Model);
+const snap = {ts:120, procs:[
+  {name:'CPU',cpu:72,mem:1,gpu:2,io_kbs:10},
+  {name:'RAM',cpu:4,mem:33.5,gpu:3,io_kbs:2048,nr:0,nt:0},
+  {name:'Video',cpu:2,mem:5,gpu:18.5,io_kbs:0,nr:1,nt:6}]};
+const root = {sample:{snaps:[snap],p_list:[]},chartPtsRaw:[{ts:120,v:321}],fmtTime:String,perProcNet:true};
+for (const name of ['nearestSnap','netRate','snapshotValue','rankSnapshot','hoverRows','topAt','fmtRangePeak','fmtRangeVal',
+                    'rangeMetricLabel','snapHasMetric','buildRangeSummary']) {
+  const body = src.match(new RegExp('^  function ' + name + '\\([^]*?\\n  }', 'm'));
+  if (body) root[name] = vm.runInNewContext('(' + body[0] + ')', {root,Model});
+}
+for (const [metric, first, label, value] of [['mem','RAM','33.5%',33.5],['gpu','Video','18.5% VRAM',18.5],
+    ['cpu','CPU','72.0%',72],['disk','RAM','2.0 MB/s',2048],['net','Video','7 KB/s',7]]) {
+  root.selMetric = metric;
+  assert.equal(root.topAt(120,1)[0].name,first);
+  const row = root.hoverRows(snap)[0];
+  assert.equal(row.name,first); assert.equal(row.pctText,label);
+  const range = root.buildRangeSummary(121,119);
+  assert.equal(range.rows[0].name,first); assert.equal(range.rows[0].v,value);
+}
+assert.equal(root.hoverRows(snap).length,2); // measured idle is not missing
+root.perProcNet = false;
+assert.equal(root.hoverRows(snap).length,0);
+assert.equal(root.buildRangeSummary(119,121).rows.length,0);
+root.selMetric = 'procs';
+const range = root.buildRangeSummary(119,121);
+assert.equal(range.devPeak,321); assert.equal(range.rows.length,0);
+assert.equal(root.hoverRows(snap).length,0);
+assert.equal(snap.procs[0].name,'CPU');
+assert.match(src, /root\.hoverRows\(sel\)/);
+JS
+  check_eq "charts: hover, click and range use the selected metric, never CPU as a process count" 0 "$?"
+  check_run "labels: total CPU capacity, VRAM share for processes, GPU load for device" \
+    awk '/100% means one core|100% = one core|PEAK GPU/ { bad = 1 }
+         /100% means all/ { cpu++ }
+         /PEAK VRAM/ { vram++ }
+         /key: "gpu".*label: "VRAM"/ { col = 1 }
+         /OMCPill .*label: "GPU"/ { device = 1 }
+         END { exit !(!bad && cpu && vram == 2 && col && device) }' "$window"
 fi
 
 finish

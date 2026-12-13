@@ -150,6 +150,9 @@ PanelWindow {
                           alert_profile: "medium", alert_thresholds: {},
                           disabled: [], perms: {} })
   property string selMetric: "cpu"
+  onSelMetricChanged: {
+    if (root.drillProcs !== null) root.drillProcs = root.topAt(root.drillTs, 20)
+  }
   property int chartWindow: 3600
 
   // Omarchy-style rotating tagline under the title; a new quip every 5s.
@@ -273,7 +276,7 @@ PanelWindow {
   readonly property var metricUnits: ({ cpu: "%", mem: "%", gpu: "%", procs: "", disk: "KB/s", net: "KB/s" })
   readonly property var sortOptions: [
     { v: "cpu", label: "CPU" },
-    { v: "gpu", label: "GPU" },
+    { v: "gpu", label: "VRAM" },
     { v: "mem", label: "Memory" },
     { v: "disk", label: "Disk I/O" },
     { v: "net", label: "Net" }
@@ -296,7 +299,7 @@ PanelWindow {
     var defs = [
       { key: "cpu",   label: "CPU",   w: 60 },
       { key: "mem",   label: "MEM",   w: 48 },
-      { key: "gpu",   label: "GPU",   w: 48 },
+      { key: "gpu",   label: "VRAM",  w: 48 },
       { key: "disk",  label: "DISK",  w: 56 },
       { key: "net",   label: "NET",   w: 56 },
       { key: "trend", label: "TREND", w: 96 },
@@ -466,28 +469,37 @@ PanelWindow {
     return (bd <= 150) ? best : null
   }
 
-  function topAt(ts, n) {
+  // Snapshots contain a subset of PIDs, not a census. The Processes pill
+  // has a device count but no defensible per-app count or ranking.
+  function snapshotValue(p, metric) {
+    if (metric === "net") return root.netRate(p)
+    if (metric === "procs") return -1
+    var v = metric === "disk" ? p.io_kbs : p[metric]
+    return v != null && isFinite(v) ? Number(v) : -1
+  }
+
+  function rankSnapshot(snap, metric) {
+    var rows = (snap && snap.procs) || []
+    if (metric === "procs") return rows.slice()
+    return rows.filter(function(p) { return root.snapshotValue(p, metric) >= 0 })
+               .sort(function(a, b) { return root.snapshotValue(b, metric) - root.snapshotValue(a, metric) })
+  }
+
+  function hoverRows(snap) {
+    var metric = root.selMetric
+    if (metric === "procs") return []
+    return root.rankSnapshot(snap, metric).slice(0, 20).map(function(p) {
+      return { name: p.name, pctText: root.fmtRangeVal(metric, root.snapshotValue(p, metric)) }
+    })
+  }
+
+  function topAt(ts, n, metric) {
     var snap = root.nearestSnap(ts)
     if (!snap || !snap.procs) return []
     var map = {}
     var list = root.sample.p_list || []
     for (var i = 0; i < list.length; i++) map[(list[i].name || "").toLowerCase()] = list[i]
-    var got = snap.procs.slice()
-    var isNet = root.selMetric === "net"
-    var isIo = root.selMetric === "disk"
-    got.sort(function(a, b) {
-      if (isNet) {
-        var an = (a.nr || 0) + (a.nt || 0)
-        var bn = (b.nr || 0) + (b.nt || 0)
-        if (bn !== an) return bn - an
-      }
-      if (isIo) {
-        var ai = (a.io_kbs || 0)
-        var bi = (b.io_kbs || 0)
-        if (bi !== ai) return bi - ai
-      }
-      return b.cpu - a.cpu
-    })
+    var got = root.rankSnapshot(snap, metric || root.selMetric)
     var out = []
     for (var j = 0; j < got.length && out.length < n; j++) {
       var e = got[j]
@@ -525,23 +537,18 @@ PanelWindow {
   }
 
   function fmtRangeVal(metric, v) {
-    if (!isFinite(v) || v < 0) return "–"
-    if (metric === "net") return Model.fmtRate(v)
-    if (metric === "procs") return Math.round(v) + ""
-    if (metric === "disk") return Math.round(v) + " KB/s"
-    return (v >= 100 ? Math.round(v) : v.toFixed(1)) + "%"
+    return root.fmtRangePeak(metric, v) + (metric === "gpu" ? " VRAM" : "")
   }
 
   // True when a per-minute snapshot actually carries per-app data for the
   // pill metric (net/disk values are absent on older snapshots collected
   // before those fields existed; a snap full of zeroes means nothing to rank).
   function snapHasMetric(sp, metric) {
+    if (metric === "procs") return false
     if (metric !== "net" && metric !== "disk") return true
     var procs = sp.procs || []
     for (var j = 0; j < procs.length; j++) {
-      var e = procs[j]
-      if (metric === "net" && ((e.nr || 0) + (e.nt || 0)) > 0) return true
-      if (metric === "disk" && (e.io_kbs || 0) > 0) return true
+      if (root.snapshotValue(procs[j], metric) > 0) return true
     }
     return false
   }
@@ -575,14 +582,8 @@ PanelWindow {
         var e = procs[j]
         var name = e.name || "?"
         var rec = acc[name] || { name: name, s: 0, k: 0, srx: 0, stx: 0 }
-        var val
-        if (metric === "cpu") val = e.cpu || 0
-        else if (metric === "mem") val = e.mem || 0
-        else if (metric === "gpu") val = e.gpu || 0
-        else if (metric === "disk") val = e.io_kbs || 0
-        else if (metric === "net") val = (e.nr || 0) + (e.nt || 0)
-        else val = e.cpu || 0
-        if ((metric === "net" || metric === "disk") && val <= 0) continue
+        var val = root.snapshotValue(e, metric)
+        if (val < 0 || ((metric === "net" || metric === "disk") && val === 0)) continue
         rec.s += val
         rec.k++
         rec.srx += (e.nr || 0)
@@ -1841,7 +1842,7 @@ PanelWindow {
                   visible: root.rangeSummary && root.rangeSummary.devPeak !== null
                   text: root.rangeSummary
                       ? ("Device peak " + root.fmtRangePeak(root.rangeSummary.metric, root.rangeSummary.devPeak)
-                         + (root.rangeSummary.peakAt ? " @ " + root.rangeSummary.peakAt + " · avg " + root.fmtRangeVal(root.rangeSummary.metric, root.rangeSummary.devAvg) : ""))
+                         + (root.rangeSummary.peakAt ? " @ " + root.rangeSummary.peakAt + " · avg " + root.fmtRangePeak(root.rangeSummary.metric, root.rangeSummary.devAvg) : ""))
                       : ""
                   color: root.dim2
                   font.family: root.contentFontFamily
@@ -1902,7 +1903,9 @@ PanelWindow {
                   wrapMode: Text.Wrap
                   visible: root.rangeSummary && root.rangeSummary.rows.length === 0
                   text: root.rangeSummary
-                      ? (root.rangeSummary.nsnap === 0
+                      ? (root.rangeSummary.metric === "procs"
+                          ? "Device total only. Snapshots include selected processes, not every running instance."
+                          : root.rangeSummary.nsnap === 0
                           ? "No per-minute process samples cover this range (samples keep ~90 minutes). Zoomed/app-level listing starts applying as new minutes land."
                           : root.rangeSummary.nsnapData === 0 && (root.rangeSummary.metric === "net" || root.rangeSummary.metric === "disk")
                               ? "No per-app " + (root.rangeSummary.metric === "net" ? "network" : "disk I/O")
@@ -3937,7 +3940,7 @@ PanelWindow {
     signal enable(string name)
     readonly property color typed: root.eventTypeColor(edp.ev.kind || "")
     readonly property bool hasApp: (edp.ev.app || "") !== ""
-    readonly property var snapProcs: root.topAt(edp.ev.ts || 0, 8)
+    readonly property var snapProcs: root.topAt(edp.ev.ts || 0, 8, "cpu")
     readonly property bool loading: root.eventCtxBusy && !root.eventCtx
     readonly property string verifiedLine: (function() {
       var a = root.eventCtx && root.eventCtx.app
@@ -4351,7 +4354,7 @@ PanelWindow {
         { k: "AVG CPU", v: r(s.avg_cpu) + " %" },
         { k: "PEAK MEM", v: memory(s.max_mem_mb, s.max_mem_pct) },
         { k: "AVG MEM", v: memory(s.avg_mem_mb, s.avg_mem_pct) },
-        { k: "PEAK GPU", v: r(s.max_gpu) + " %" },
+        { k: "PEAK VRAM", v: r(s.max_gpu) + " %" },
         { k: "PEAK I/O", v: root.fmtNetFull(s.max_io_kbs) }
       ]
     }
@@ -4363,8 +4366,8 @@ PanelWindow {
     function cpuNote() {
       if (!dp.stats) return ""
       var cores = dp.stats.cores || 0
-      return (cores > 1 ? "CPU is an average across all " + Math.round(cores)
-              + " cores — 100% means one core fully busy" : "CPU is shown per core — 100% = one core fully busy")
+      return "CPU is a share of total capacity — 100% means all "
+             + (cores > 1 ? Math.round(cores) + " logical CPUs are busy" : "CPU capacity is in use")
     }
     function netLine() {
       if (dp.netInfo) {
@@ -4427,11 +4430,11 @@ PanelWindow {
       var s = dp.stats
       function r(x) { return Math.round(x * 10) / 10 }
       var arr = []
-      arr.push({ h: "PEAK CPU", d: "average across all cores — 100% means one core fully busy" })
+      arr.push({ h: "PEAK CPU", d: "highest share of total CPU capacity across all cores" })
       arr.push({ h: "AVG CPU", d: "mean of the above across all tracked samples" })
       arr.push({ h: "PEAK MEM", d: "largest resident RAM footprint in MB" })
       arr.push({ h: "AVG MEM", d: "mean resident RAM footprint in MB" })
-      arr.push({ h: "PEAK GPU", d: "GPU utilization %, sampled while it was the top GPU process" })
+      arr.push({ h: "PEAK VRAM", d: "largest share of total GPU memory used by a sampled process" })
       arr.push({ h: "PEAK I/O", d: "highest disk throughput (read + write), auto-scaled KB/s → MB/s → GB/s" })
       arr.push({ h: "NET", d: "live TCP/UDP socket count for this app right now" })
       return arr
@@ -6259,40 +6262,10 @@ PanelWindow {
         tipTime.text = Qt.formatDateTime(new Date(near.ts * 1000), "HH:mm:ss") + ", " + Qt.formatDate(new Date(near.ts * 1000), "d MMM")
         tipValue.text = (root.selMetric === "disk" || root.selMetric === "net") ? Model.fmtRate(near.v)
                         : Math.round(near.v) + hg.unit
-        var top = []
-        var total = 0
         var sel = root.nearestSnap(near.ts)
-        if (sel && sel.procs) {
-          var arr = sel.procs.slice()
-          var tipNet = root.selMetric === "net"
-          var tipIo = root.selMetric === "disk"
-          arr.sort(function(a, b) {
-            if (tipNet) {
-              var an2 = (a.nr || 0) + (a.nt || 0)
-              var bn2 = (b.nr || 0) + (b.nt || 0)
-              if (bn2 !== an2) return bn2 - an2
-            }
-            if (tipIo) {
-              var ai2 = (a.io_kbs || 0)
-              var bi2 = (b.io_kbs || 0)
-              if (bi2 !== ai2) return bi2 - ai2
-            }
-            return b.cpu - a.cpu
-          })
-          total = arr.length
-          // Build the ranked rows (name + preformatted figure) for the Repeater.
-          var rows = []
-          for (var k = 0; k < arr.length && k < 4; k++) {
-            var p = arr[k]
-            rows.push({ name: p.name,
-                        pctText: tipNet ? Math.round((p.nr || 0) + (p.nt || 0)) + " KB/s"
-                                        : tipIo ? Math.round(p.io_kbs || 0) + " KB/s"
-                                                 : Math.round(p.cpu) + "%" })
-          }
-          top = rows
-        }
-        tip.tipRows = top
-        tip.tipTotal = total
+        var rows = root.hoverRows(sel)
+        tip.tipRows = rows.slice(0, 4)
+        tip.tipTotal = rows.length
         // Pinned events near this moment (the 3 closest within ±5 min).
         var pins = []
         for (var pi = 0; pi < hg.events.length; pi++) {
