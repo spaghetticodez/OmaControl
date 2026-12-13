@@ -664,8 +664,9 @@ PROCS=$(awk '
     gpct = (g > 0 && gpu_total > 0) ? g * 100 / gpu_total : 0
     swm = ($1 in swap) ? swap[$1] / 1024 : 0
     ior = ($1 in rate) ? rate[$1] : 0
-    printf "{\"pid\":%s,\"cpu\":%.2f,\"mem\":%s,\"swap\":%.1f,\"io_kbs\":%.1f,\"gpu_mem\":%.0f,\"gpu\":%.1f,\"name\":\"%s\"}%s",
-      $1, c, $3, swm, ior, g, gpct, $4, (++n < 20 ? "," : "")
+    printf "%s{\"pid\":%s,\"cpu\":%.2f,\"mem\":%s,\"swap\":%.1f,\"io_kbs\":%.1f,\"gpu_mem\":%.0f,\"gpu\":%.1f,\"name\":\"%s\"}",
+      sep, $1, c, $3, swm, ior, g, gpct, $4
+    sep = ","
   }' gpumap="$GPU_PROC_MAP" swapmap="$PROC_SWAP" ratemap="$PROC_IO_RATE" \
   gpu_total="$GPU_MEM_TOTAL" ncores="$NCORES" "$GPU_PROC_MAP" "$PROC_SWAP" "$PROC_IO_RATE" "$PS_FILE")
 

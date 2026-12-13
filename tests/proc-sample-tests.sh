@@ -114,4 +114,22 @@ assert (swap[5000000], swap[5000001], swap[5000002]) == (120.6, 4.0, 0), swap
 PY
 check_eq "swap: full kB field after tabs or spaces, zero for missing status" 0 "$?"
 
+# Force a minute snapshot at each size as well as checking live JSON.
+for size in 20 19 1 0; do
+  while [ "$i" -gt "$size" ]; do
+    i=$((i - 1))
+    mv "$P/$((5000000 + i))" "$T/"
+  done
+  printf '0\n' >"$T/.omc_proc_min"
+  run_interp "$ROOT/backend/collect.sh" >"$T/tick.json"
+  python3 - "$T/tick.json" "$OMCONTROL_DB" "$size" <<'PY'
+import json, sqlite3, sys
+live = json.load(open(sys.argv[1]))['processes']
+with sqlite3.connect(sys.argv[2]) as db:
+    saved = db.execute('SELECT procs FROM proc_history ORDER BY ts DESC LIMIT 1').fetchone()[0]
+assert len(live) == int(sys.argv[3]) and json.loads(saved) == live
+PY
+  check_eq "processes: $size rows in live JSON and history" 0 "$?"
+done
+
 finish
