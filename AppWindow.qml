@@ -910,36 +910,30 @@ PanelWindow {
     var i = list.indexOf(id)
     if (i >= 0) list.splice(i, 1); else list.push(id)
     root.barPrefs = { stats: list, mode: root.barPrefs.mode || "name", barShowBell: root.barPrefs.barShowBell !== false, showBuyButton: root.barPrefs.showBuyButton !== false }
-    root.saveBarPrefs()
+    root.saveBarPrefs({ stats: list })
   }
   function setBarPrefMode(m) {
     if (m !== "name" && m !== "none") return
     root.barPrefs = { stats: root.barPrefs.stats || [], mode: m, barShowBell: root.barPrefs.barShowBell !== false, showBuyButton: root.barPrefs.showBuyButton !== false }
-    root.saveBarPrefs()
+    root.saveBarPrefs({ mode: m })
   }
   function resetBarPrefs() {
     root.barPrefs = { stats: ["cpu", "cputemp"], mode: "name", barShowBell: true, showBuyButton: true }
-    root.saveBarPrefs()
+    root.saveBarPrefs(root.barPrefs)
   }
   function setBarShowBell(on) {
     root.barPrefs = { stats: root.barPrefs.stats || [], mode: root.barPrefs.mode || "name", barShowBell: !!on, showBuyButton: root.barPrefs.showBuyButton !== false }
-    root.saveBarPrefs()
-    root.runBackend("bar-prefs.sh", ["set-show-bell", on ? "on" : "off"])
+    root.saveBarPrefs({ barShowBell: !!on })
   }
   function setShowBuyButton(on) {
     root.barPrefs = { stats: root.barPrefs.stats || [], mode: root.barPrefs.mode || "name", barShowBell: root.barPrefs.barShowBell !== false, showBuyButton: !!on }
-    root.saveBarPrefs()
+    root.saveBarPrefs({ showBuyButton: !!on })
   }
   function openBuyMeACoffee() {
     Qt.openUrlExternally("https://ko-fi.com/davedes")
   }
-  function saveBarPrefs() {
-    var payload = JSON.stringify({ stats: root.barPrefs.stats || [], mode: root.barPrefs.mode || "name", barShowBell: root.barPrefs.barShowBell !== false, showBuyButton: root.barPrefs.showBuyButton !== false })
-    barPrefsSaveProc.command = ["/usr/bin/timeout", "-k", "2", "5", "/bin/sh", root.runnerPath, "/usr/bin/python3",
-                                root.prefsPath, "write"]
-    barPrefsSaveProc.pending = payload
-    barPrefsSaveProc.running = false
-    barPrefsSaveProc.running = true
+  function saveBarPrefs(changes) {
+    Model.queuePrefs(barPrefsSaveProc, changes)
   }
   function loadBarPrefs() {
     barPrefsLoadProc.command = ["/usr/bin/timeout", "-k", "2", "5", "/bin/sh", root.runnerPath, "/usr/bin/python3",
@@ -953,12 +947,7 @@ PanelWindow {
   }
   function setPerProcNet(on) {
     root.perProcNet = !!on
-    var payload = JSON.stringify({ perProcNet: root.perProcNet })
-    metricsPrefsSaveProc.command = ["/usr/bin/timeout", "-k", "2", "5", "/bin/sh", root.runnerPath, "/usr/bin/python3",
-                                    root.prefsPath, "write", root.dataDir + "/metrics_prefs.json"]
-    metricsPrefsSaveProc.pending = payload
-    metricsPrefsSaveProc.running = false
-    metricsPrefsSaveProc.running = true
+    Model.queuePrefs(metricsPrefsSaveProc, { perProcNet: root.perProcNet })
   }
 
   function loadNet(nm) {
@@ -1332,7 +1321,7 @@ PanelWindow {
         try {
           var parsed = JSON.parse(root.capText(text))
           if (Array.isArray(parsed)) root.barPrefs = { stats: parsed, mode: root.barPrefs.mode || "name" }
-          else if (parsed && parsed.stats) root.barPrefs = { stats: parsed.stats, mode: ["name","none"].indexOf(parsed.mode) >= 0 ? parsed.mode : "name" }
+          else if (parsed) root.barPrefs = { stats: parsed.stats || root.barPrefs.stats, mode: ["name","none"].indexOf(parsed.mode) >= 0 ? parsed.mode : "name" }
           root.barPrefs = { stats: root.barPrefs.stats || [], mode: root.barPrefs.mode || "name", barShowBell: parsed.barShowBell !== false, showBuyButton: parsed.showBuyButton !== false }
         } catch (e) {}
         root.barPrefsLoaded = true
@@ -1345,14 +1334,9 @@ PanelWindow {
     environment: root.trustedEnv
     stdinEnabled: true
     property string pending: ""
-    onStarted: {
-      if (barPrefsSaveProc.pending !== "") barPrefsSaveProc.write(barPrefsSaveProc.pending)
-      barPrefsSaveProc.stdinEnabled = false
-    }
-    onExited: function(exitCode, exitStatus) {
-      if (barPrefsSaveProc.stdinEnabled === false) barPrefsSaveProc.stdinEnabled = true
-      barPrefsSaveProc.pending = ""
-    }
+    command: ["/usr/bin/timeout", "-k", "2", "5", "/bin/sh", root.runnerPath, "/usr/bin/python3", root.prefsPath, "merge"]
+    onStarted: Model.sendPrefs(barPrefsSaveProc)
+    onExited: Qt.callLater(function() { Model.finishPrefs(barPrefsSaveProc) })
   }
   Process {
     id: metricsPrefsLoadProc
@@ -1374,14 +1358,10 @@ PanelWindow {
     environment: root.trustedEnv
     stdinEnabled: true
     property string pending: ""
-    onStarted: {
-      if (metricsPrefsSaveProc.pending !== "") metricsPrefsSaveProc.write(metricsPrefsSaveProc.pending)
-      metricsPrefsSaveProc.stdinEnabled = false
-    }
-    onExited: function(exitCode, exitStatus) {
-      if (metricsPrefsSaveProc.stdinEnabled === false) metricsPrefsSaveProc.stdinEnabled = true
-      metricsPrefsSaveProc.pending = ""
-    }
+    command: ["/usr/bin/timeout", "-k", "2", "5", "/bin/sh", root.runnerPath, "/usr/bin/python3",
+              root.prefsPath, "merge", root.dataDir + "/metrics_prefs.json"]
+    onStarted: Model.sendPrefs(metricsPrefsSaveProc)
+    onExited: Qt.callLater(function() { Model.finishPrefs(metricsPrefsSaveProc) })
   }
   Process {
     id: actionProc

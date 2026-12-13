@@ -107,4 +107,28 @@ check_eq "omc-thresholds.py: profile line" "mild" "$(sed -n '1p' "$T/th.txt")"
 python3 -c 'import json,sys; d=json.loads(sys.argv[1]); assert "hold" in d and d["proc_cpu_pct"] == 92.0, d' "$(sed -n '2p' "$T/th.txt")"
 check_eq "omc-thresholds.py: resolved JSON line" "0" "$?"
 
+# Both get (legacy migration) and explicit setters can write this file.
+python3 - "$P" "$AP" "$OMC_TEST_SH" <<'PY'
+import fcntl, json, pathlib, subprocess, sys
+p = pathlib.Path(sys.argv[1])
+p.write_text('{"types":{"New App Launch":false}}')
+with open(str(p) + '.lock', 'a') as lock:
+    fcntl.flock(lock, fcntl.LOCK_EX)
+    jobs = [subprocess.Popen(sys.argv[3].split() + [sys.argv[2]] + args, stdout=subprocess.PIPE)
+            for args in (['get'], ['set-profile', 'severe'], ['set-threshold', 'gpu_pct', '73'])]
+    try:
+        jobs[0].wait(timeout=0.4)
+    except subprocess.TimeoutExpired:
+        pass
+    blocked = all(job.poll() is None for job in jobs)
+    p.write_text('{"enabled":false,"types":{"New App Launch":false}}')
+for job in jobs:
+    assert job.wait(timeout=5) == 0
+assert blocked, 'writer or migration bypassed lock'
+d = json.loads(p.read_text())
+assert d['enabled'] is False and d['types']['New App Launch'] == 'none'
+assert d['profile'] == 'severe' and d['thresholds']['gpu_pct'] == 73
+PY
+check_eq "alert writers: lock covers migration, load, update and rename" 0 "$?"
+
 finish

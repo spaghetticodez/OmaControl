@@ -344,8 +344,8 @@ BarWidget {
     if (parsed.showBuyButton !== undefined) root.barShowBuyButton = parsed.showBuyButton !== false
     if (Array.isArray(parsed)) {
       root.barStats = parsed
-    } else if (parsed.stats) {
-      root.barStats = parsed.stats
+    } else {
+      if (parsed.stats) root.barStats = parsed.stats
       if (parsed.mode === "name" || parsed.mode === "none") root.barStatMode = parsed.mode
     }
   }
@@ -369,25 +369,20 @@ BarWidget {
     onTriggered: if (!barStatsLoadProc.running) barStatsLoadProc.running = true
   }
 
-  function saveBarPrefs() {
-    var payload = JSON.stringify({ stats: root.barStats, mode: root.barStatMode, barShowBell: root.barShowBell, showBuyButton: root.barShowBuyButton })
-    barStatsSaveProc.command = ["/usr/bin/timeout", "-k", "2", "5", "/bin/sh", root.runnerPath, "/usr/bin/python3",
-                                root.prefsPath, "write"]
-    barStatsSaveProc.pending = payload
-    barStatsSaveProc.running = false
-    barStatsSaveProc.running = true
+  function saveBarPrefs(changes) {
+    Model.queuePrefs(barStatsSaveProc, changes)
   }
 
   function setBarStats(list) {
     if (!Array.isArray(list)) return
     root.barStats = list
-    root.saveBarPrefs()
+    root.saveBarPrefs({ stats: list })
   }
 
   function setBarStatMode(mode) {
     if (mode !== "name" && mode !== "none") return
     root.barStatMode = mode
-    root.saveBarPrefs()
+    root.saveBarPrefs({ mode: mode })
   }
 
   Process {
@@ -396,14 +391,9 @@ BarWidget {
     environment: root.trustedEnv
     stdinEnabled: true
     property string pending: ""
-    onStarted: {
-      if (barStatsSaveProc.pending !== "") barStatsSaveProc.write(barStatsSaveProc.pending)
-      barStatsSaveProc.stdinEnabled = false
-    }
-    onExited: function(exitCode, exitStatus) {
-      if (barStatsSaveProc.stdinEnabled === false) barStatsSaveProc.stdinEnabled = true
-      barStatsSaveProc.pending = ""
-    }
+    command: ["/usr/bin/timeout", "-k", "2", "5", "/bin/sh", root.runnerPath, "/usr/bin/python3", root.prefsPath, "merge"]
+    onStarted: Model.sendPrefs(barStatsSaveProc)
+    onExited: Qt.callLater(function() { Model.finishPrefs(barStatsSaveProc) })
   }
 
   function setPrivacyAlert() {

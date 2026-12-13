@@ -53,6 +53,36 @@ root.perProcNet = false;
 assert.equal(rate({nr: 1}), -1);
 JS
   check_eq "NET: actual sort function uses both directions and respects opt-out" 0 "$?"
+  node - "$window" "$widget" "$DIR/../Model.js" <<'JS'
+const fs = require('fs'), vm = require('vm'), assert = require('assert').strict;
+const Model = {};
+vm.runInNewContext(fs.readFileSync(process.argv[4], 'utf8').replace(/^\.pragma library/m, ''), Model);
+for (const [file, setters] of [[2, ['setBarShowBell', 'setBarPrefMode']], [3, ['setBarStats', 'setBarStatMode']]]) {
+  const src = fs.readFileSync(process.argv[file], 'utf8');
+  const root = {barPrefs:{stats:['cpu'], showBuyButton:false}, runBackend:()=>assert.fail('duplicate writer')};
+  const proc = {pending:'', running:false, stdinEnabled:true, write(s) { this.sent = s; }};
+  const ctx = {root, Model, barPrefsSaveProc:proc, barStatsSaveProc:proc};
+  for (const name of ['saveBarPrefs', ...setters]) {
+    // Match the root handler, not the identically named typed IPC wrapper.
+    const body = src.match(new RegExp('^  function ' + name + '\\([^]*?\\n  }', 'm'));
+    root[name] = vm.runInNewContext('(' + body[0] + ')', ctx);
+  }
+  root[setters[0]](file === 2 ? false : ['gpu']);
+  assert.equal(proc.running, true);
+  assert.deepEqual(JSON.parse(proc.pending), file === 2 ? {barShowBell:false} : {stats:['gpu']});
+  root[setters[1]]('none');
+  assert.deepEqual(JSON.parse(proc.pending), file === 2 ? {barShowBell:false, mode:'none'} : {stats:['gpu'], mode:'none'});
+  assert.match(src, /prefsPath, "merge"/);
+  Model.sendPrefs(proc);
+  root[setters[1]]('name');
+  assert.equal(JSON.parse(proc.sent).mode, 'none');
+  proc.running = false;
+  Model.finishPrefs(proc);
+  assert.equal(proc.running, true);
+  assert.deepEqual(JSON.parse(proc.pending), {mode:'name'});
+}
+JS
+  check_eq "prefs: QML queues just the edited fields, one bell writer" 0 "$?"
 fi
 
 finish

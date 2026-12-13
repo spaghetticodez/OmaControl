@@ -24,13 +24,18 @@ mkdir -p "$DATA_DIR"
 BACKEND="$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)"
 
 OMC_BACKEND="$BACKEND" python3 - "$PREFS" "$@" <<'PY'
-import json, os, sys
+import fcntl, json, os, sys
 
 sys.path.insert(0, os.environ["OMC_BACKEND"])
+from prefs import open_lock
 from omc_prefs import PROFILES, THRESHOLD_KEYS, \
     load_alert_prefs, resolve_thresholds, save_alert_prefs, valid_threshold
 
 p = sys.argv[1]
+# This one-shot helper holds the lock through load, migration and rename.
+# Even 'get' can normalize legacy modes and write the document back.
+lock = open_lock(p)
+fcntl.flock(lock, fcntl.LOCK_EX)
 ACTION = sys.argv[2] if len(sys.argv) > 2 else ""
 TYPE = sys.argv[3] if len(sys.argv) > 3 else ""
 VAL = (sys.argv[3] if len(sys.argv) > 3 else "") if ACTION == "set-enabled" else (sys.argv[4] if len(sys.argv) > 4 else "")

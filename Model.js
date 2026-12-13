@@ -3,6 +3,26 @@
 
 .pragma library
 
+// Coalesce edits before start; edits after stdin closes wait for the next
+// process. Never terminate a writer or replay an unrelated, stale setting.
+function queuePrefs(proc, changes) {
+  var patch = proc.pending ? JSON.parse(proc.pending) : {}
+  for (var key in changes) patch[key] = changes[key]
+  proc.pending = JSON.stringify(patch)
+  if (!proc.running && proc.stdinEnabled) proc.running = true
+}
+
+function sendPrefs(proc) {
+  proc.write(proc.pending)
+  proc.pending = ""
+  proc.stdinEnabled = false
+}
+
+function finishPrefs(proc) {
+  proc.stdinEnabled = true
+  if (proc.pending && !proc.running) proc.running = true
+}
+
 // ---- formatting
 
 function fmtPct(v) {

@@ -9,6 +9,7 @@ overwrite a newer in-memory state and a torn write can never be observed.
 Usage:
   prefs.py read [path]     # dump current JSON to stdout ({} if absent)
   prefs.py write [path]    # read JSON on stdin, validate, replace atomically
+  prefs.py merge [path]    # update only supplied fields under the same lock
 
 Path: optional positional [path] wins, else $OMCONTROL_BAR_PREFS, else
       $OMCONTROL_DATA_DIR/barstats.json
@@ -118,7 +119,7 @@ def cmd_read():
         lock.close()
 
 
-def cmd_write():
+def cmd_write(merge=False):
     path = pref_path()
     try:
         raw = sys.stdin.read()
@@ -132,6 +133,8 @@ def cmd_write():
     lock = open_lock(path)
     try:
         fcntl.flock(lock, fcntl.LOCK_EX)
+        if merge:
+            data = {**read_json(path), **data}
         directory = os.path.dirname(path) or "."
         os.makedirs(directory, exist_ok=True)
         fd, tmp = tempfile.mkstemp(prefix=".barstats.", suffix=".tmp", dir=directory)
@@ -168,9 +171,9 @@ def main():
     if cmd == "read":
         cmd_read()
         return 0
-    if cmd == "write":
-        return cmd_write()
-    print("usage: prefs.py read|write", file=sys.stderr)
+    if cmd in ("write", "merge"):
+        return cmd_write(merge=cmd == "merge")
+    print("usage: prefs.py read|write|merge", file=sys.stderr)
     return 2
 
 

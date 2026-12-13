@@ -98,4 +98,30 @@ assert isinstance(final["stats"], list) and final["stats"][0].startswith("s"), f
 PY
 check_eq "concurrent writers/readers: no torn reads, valid final file" "0" "$?"
 
+# Hold the same lock as another writer. The bell setter must read *after*
+# that writer publishes its change, not just wait to rename a stale copy.
+export OMCONTROL_DATA_DIR="$T" OMCONTROL_BAR_PREFS="$P"
+python3 - "$P" "$ROOT/backend/bar-prefs.sh" "$OMC_TEST_SH" <<'PY'
+import fcntl, json, pathlib, subprocess, sys
+p = pathlib.Path(sys.argv[1])
+with open(str(p) + '.lock', 'a') as lock:
+    fcntl.flock(lock, fcntl.LOCK_EX)
+    child = subprocess.Popen(sys.argv[3].split() + [sys.argv[2], 'set-show-bell', 'off'], stdout=subprocess.PIPE)
+    try:
+        child.wait(timeout=0.4)
+        raise AssertionError('setter ignored the lock')
+    except subprocess.TimeoutExpired:
+        pass
+    p.write_text('{"mode":"none","showBuyButton":false,"extra":42}')
+assert child.wait(timeout=5) == 0
+assert json.loads(p.read_text()) == dict(mode='none', showBuyButton=False, extra=42, barShowBell=False)
+PY
+check_eq "bell: read under lock, preserve concurrent fields and opt-out" 0 "$?"
+printf '{"mode":"name"}' | python3 "$PREFS" merge "$P" >/dev/null
+check_eq "merge: valid field patch accepted" 0 "$?"
+printf '{"mode":"bogus"}' | python3 "$PREFS" merge "$P" >/dev/null 2>&1
+check_eq "merge: invalid patch rejected" 2 "$?"
+python3 -c 'import json,sys; assert json.load(open(sys.argv[1])) == dict(mode="name",showBuyButton=False,extra=42,barShowBell=False)' "$P"
+check_eq "merge: no stale full-document replacement" 0 "$?"
+
 finish
