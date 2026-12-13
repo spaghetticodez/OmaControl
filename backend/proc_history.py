@@ -1,5 +1,16 @@
 """Shared process history for app details and `omcontrol top`."""
 import json
+import os
+
+
+def process_starts():
+    """Use the sampler's atomic PID/starttime map, not another /proc scan."""
+    try:
+        with open(os.path.join(os.environ['OMCONTROL_RUN_DIR'], 'proc.state')) as f:
+            next(f, None)  # monotonic timestamp
+            return {int(pid): int(start) for pid, start, _, _ in map(str.split, f)}
+    except (OSError, ValueError):
+        return {}
 
 
 def samples(con, start=0, end=2**63 - 1):

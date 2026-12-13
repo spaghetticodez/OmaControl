@@ -153,6 +153,40 @@ run_interp "$ROOT/backend/collect.sh" >"$T/tick.json"
 check_eq "memory: measured RSS survives percentage rounding" '0.0|1.0' \
   "$(sqlite3 "$OMCONTROL_DB" "SELECT json_extract(procs,'\$[0].mem'),json_extract(procs,'\$[0].rss_mb') FROM proc_history ORDER BY ts DESC LIMIT 1;")"
 
+# Hold the minute gate closed: a new process must be visible immediately,
+# and an empty tick must not resurrect the last history row.
+printf '999999999\n' >"$T/.omc_proc_min"
+fake_proc 5000021 Fresh 0 42 100 0
+run_interp "$ROOT/backend/collect.sh" >"$T/tick.json"
+window() { run_interp "$ROOT/backend/sample-json.sh" >"$T/window.json"; }
+window
+python3 - "$T" <<'PY'
+import json, pathlib, sys
+t = pathlib.Path(sys.argv[1])
+w = json.loads((t / 'window.json').read_text())
+assert [p['name'] for p in w['snaps'][-1]['procs']] == ['Tiny']
+assert [p['pid'] for p in w['p_list']] == [p['pid'] for p in json.loads((t / 'tick.json').read_text())['processes']]
+assert {a['name'] for a in w['apps']} == {'Fresh', 'Tiny'}
+assert (t / 'run/proc.live').stat().st_mode & 0o077 == 0
+PY
+check_eq "live: latest tick drives processes and apps without rewriting history" 0 "$?"
+printf '{"perProcNet":true}\n' >"$T/metrics_prefs.json"
+sqlite3 "$OMCONTROL_DB" "UPDATE proc_history SET procs=json_set(procs,'\$[0].nr',3,'\$[0].nt',4,'\$[0].start',1);"
+window
+tiny_rate() { python3 -c 'import json,sys; print(next(a for a in json.load(sys.stdin)["apps"] if a["name"]=="Tiny").get("nr"))' <"$T/window.json"; }
+check_eq "live: preserve matching minute attribution" 3 "$(tiny_rate)"
+fake_proc 5000020 Tiny 0 99 10 0
+run_interp "$ROOT/backend/collect.sh" >/dev/null
+window
+check_eq "live: reused PID and name do not inherit traffic" None "$(tiny_rate)"
+mv "$P/5000020" "$P/5000021" "$T/"
+run_interp "$ROOT/backend/collect.sh" >/dev/null
+window
+check_eq "live: empty sample beats nonempty snapshot" 0 "$(python3 -c 'import json,sys; print(len(json.load(sys.stdin)["p_list"]))' <"$T/window.json")"
+printf 'broken\n' >"$T/run/proc.live"
+window
+check_eq "live: damaged cache falls back to recent history" Tiny "$(python3 -c 'import json,sys; print(json.load(sys.stdin)["p_list"][0]["name"])' <"$T/window.json")"
+
 # Old snapshots store percentages only. The first metric of their minute
 # supplies total RAM, not the newest row in the database.
 sqlite3 "$OMCONTROL_DB" <<'SQL'

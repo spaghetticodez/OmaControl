@@ -15,6 +15,7 @@ if [ ! -f "$DB" ]; then
   exit 0
 fi
 
+omc_run_dir
 NOW=$(date +%s)
 
 LIVE=$(sqlite3 -cmd ".timeout 3000" "$DB" "SELECT cpu_pct, mem_used_mb, mem_total_mb, gpu_pct, proc_count, COALESCE(disk_io,disk_pct,0), COALESCE(disk_r,0), COALESCE(disk_w,0), COALESCE(cpu_temp,0), COALESCE(gpu_temp,0) FROM metrics ORDER BY ts DESC LIMIT 1;" 2>/dev/null)
@@ -240,7 +241,46 @@ for ts, payload in sorted(rows):
     except Exception:
         arr = []
     snaps.append({"ts": ts, "procs": arr})
-p_list0 = snaps[-1]["procs"] if snaps else []
+
+def current_processes():
+    # History stays minute-granular. Do not revive a departed process just
+    # because the latest tick was empty, or the collector has stopped.
+    recent = snaps[-1] if snaps and 0 <= NOW - snaps[-1]['ts'] <= 90 else None
+    try:
+        with open(os.path.join(os.environ['OMCONTROL_RUN_DIR'], 'proc.live')) as f:
+            tick = json.load(f)
+        ts, live = tick['ts'], tick['procs']
+        if not isinstance(ts, int) or not isinstance(live, list) or not all(
+                isinstance(p, dict) and isinstance(p.get('pid'), int) and
+                isinstance(p.get('name'), str) for p in live):
+            raise ValueError
+    except (OSError, ValueError, TypeError, KeyError):
+        return (recent['ts'], recent['procs']) if recent else (NOW, [])
+    if not 0 <= NOW - ts <= 15:
+        return NOW, []
+    if not live or not recent:
+        return ts, live
+
+    # Network attribution is still sampled once a minute. Carry only the
+    # rates across ticks, never an old process's CPU, memory or identity.
+    from proc_history import process_starts
+    starts = process_starts()
+    by_pid = {p['pid']: p for p in live}
+    for old in recent['procs']:
+        pid = old.get('pid')
+        if old.get('start') is None or old['start'] != starts.get(pid):
+            continue
+        p = by_pid.get(pid)
+        if p is None and (old.get('nr') or old.get('nt')):
+            # Keep still-running network contributors outside the CPU top 20.
+            p = dict(pid=pid, name=old['name'], cpu=0, mem=0, io_kbs=0, gpu=0)
+            live.append(p)
+        if p is not None and p['name'] == old.get('name'):
+            p.update({k: old[k] for k in ('nr', 'nt') if k in old})
+    return ts, live
+
+
+last_ts, p_list0 = current_processes()
 
 # ---- flatten p_list entries (enrich with meta/perms/disabled + instance count)
 counts = defaultdict(int)
@@ -387,7 +427,6 @@ if mrows:
         update_alert("gpu", True, "warning", "GPU usage at %s%%" % round(mrows[0][4] or 0), mrows[0][0])
     else:
         update_alert("gpu", False, "warning", "GPU usage at %s%%" % round(mrows[0][4] or 0), mrows[0][0])
-last_ts = snaps[-1]["ts"] if snaps else (mrows[0][0] if mrows else NOW)
 # Process alerts are aggregated and keyed only by kind ("proc_cpu"/
 # "proc_mem"), not per process. A per-process key would make N offenders
 # write the same state slot and stomp one another's message (and let the win

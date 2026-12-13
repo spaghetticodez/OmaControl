@@ -700,6 +700,12 @@ sqlite3 -bail -cmd ".timeout 1500" "$DB" <<SQL 2>/dev/null || exit 1
 $SQL
 SQL
 
+# Publish the same bounded rows as the bar, independently of minute history.
+# Atomic replacement lets a concurrent window poll see only complete ticks.
+if printf '{"ts":%s,"procs":[%s]}\n' "$NOW" "$PROCS" >"$RUN/proc.live.tmp.$$"; then
+  mv -f "$RUN/proc.live.tmp.$$" "$RUN/proc.live" || rm -f "$RUN/proc.live.tmp.$$"
+fi
+
 # --- Persist per-process snapshot once per minute (chart drill-down) + refresh
 #     app metadata (publisher/verified/desc; cached in app_meta) ---
 PROC_MIN=$((NOW / 60))
@@ -731,8 +737,10 @@ if [ "$PROC_MIN" -gt "$_v" ]; then
     : >"$NETPROCS_FILE"
   fi
   PROC_JSON=$(
-    PROCS_RAW="$PROCS" OMC_NETPROCS="$NETPROCS_FILE" python3 - <<'PY'
+    PROCS_RAW="$PROCS" OMC_NETPROCS="$NETPROCS_FILE" python3 - "$SELF_DIR" <<'PY'
 import json, os, sys
+sys.path.insert(0, sys.argv[1])
+from proc_history import process_starts
 raw = os.environ.get("PROCS_RAW", "").strip()
 net = []
 try:
@@ -767,6 +775,9 @@ for e in net:
     appended += 1
     if appended >= 20:
         break
+starts = process_starts()
+for p in procs:
+    p["start"] = starts.get(p["pid"])
 print(json.dumps(procs))
 PY
   )
