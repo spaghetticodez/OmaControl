@@ -48,3 +48,19 @@ omc_run_dir() {
 # in the long-lived shell if a producer ever runs away.
 : "${OMCONTROL_MAX_OUT_BYTES:=1048576}"
 export OMCONTROL_MAX_OUT_BYTES
+
+# Caller holds .omc_collect.lock so a concurrent promotion cannot be lost.
+# Scan without rewriting on the common path. Leave unrecognised lines alone.
+omc_prune_launches() {
+  _log="$OMCONTROL_DATA_DIR/new_apps.log"
+  [ -s "$_log" ] || return 0
+  _expired=$(awk -v cutoff="$1" '$1 ~ /^[0-9]+$/ && $1 < cutoff { print 1; exit }' "$_log") || return 1
+  [ -n "$_expired" ] || return 0
+  _pruned=$(mktemp "$_log.XXXXXXXX") || return 1
+  if awk -v cutoff="$1" '$1 !~ /^[0-9]+$/ || $1 >= cutoff' "$_log" >"$_pruned" &&
+    mv -f "$_pruned" "$_log"; then
+    return 0
+  fi
+  rm -f "$_pruned"
+  return 1
+}

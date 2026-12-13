@@ -170,13 +170,16 @@ do_prune() {
       *) shift ;;
     esac
   done
-  local now cutoff
+  local now
+  exec 9>"$OMCONTROL_DATA_DIR/.omc_collect.lock" || exit 1
+  flock -w 5 9 || { echo 'collector busy' >&2; exit 1; }
   now=$(date +%s)
-  sqlite3 -cmd ".timeout 1500" "$DB" "
+  sqlite3 -bail -cmd ".timeout 1500" "$DB" "BEGIN IMMEDIATE;
     DELETE FROM metrics WHERE ts < $((now - keep_metrics));
     DELETE FROM proc_history WHERE ts < $((now - keep_procs));
     DELETE FROM events WHERE ts < $((now - keep_events));
-    DELETE FROM privacy_events WHERE ts < $((now - keep_events));" || exit 1
+    DELETE FROM privacy_events WHERE ts < $((now - keep_events)); COMMIT;" || exit 1
+  omc_prune_launches "$((now - keep_events))" || exit 1
   printf 'pruned rows older than: %s metrics / %s proc_history / %s events\n' \
     "$((now - keep_metrics))" "$((now - keep_procs))" "$((now - keep_events))"
 }

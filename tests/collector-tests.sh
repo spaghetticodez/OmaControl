@@ -268,4 +268,18 @@ q "$OMCONTROL_DB" "CREATE TRIGGER reject_metric BEFORE INSERT ON metrics BEGIN S
 spike_tick 1032 10.0 90 2>"$T/write.err"
 check_eq "spikes: failed metrics write reported" 1 "$?"
 
+# Expiry is strict: keep the exact cutoff and preserve names byte-for-byte.
+q "$OMCONTROL_DB" "DROP TRIGGER reject_metric;
+  INSERT INTO privacy_events(ts,device) VALUES (99,'camera'),(100,'camera'),(101,'camera');"
+printf '101 Demo  App\n99 Old\n100 Boundary\n' >"$T/new_apps.log"
+printf '0\n' >"$T/.omc_proc_min"
+check_run "retention: tick at event cutoff" spike_tick $((1209600 + 100)) 10 90
+check_eq "retention: expired privacy rows only" '100,101' \
+  "$(q "$OMCONTROL_DB" "SELECT group_concat(ts) FROM (SELECT ts FROM privacy_events WHERE device='camera' ORDER BY ts);")"
+check_eq "retention: expired launches only" '101 Demo  App
+100 Boundary' "$(awk '$1 <= 101' "$T/new_apps.log")"
+printf '%s Current\n' "$(date +%s)" >>"$T/new_apps.log"
+check_run "retention: CLI uses the same launch log policy" "$ROOT/omcontrol" prune --events 600
+check_eq "retention: CLI retains current launch only" Current "$(awk '{print $2}' "$T/new_apps.log")"
+
 finish

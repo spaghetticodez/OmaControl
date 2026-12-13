@@ -107,9 +107,10 @@ done
 printf 'Name:\tdemo\nVmSwap:\t   123456 kB\n' >"$P/5000000/status"
 printf 'VmSwap:    4096 kB\n' >"$P/5000001/status"
 fake_proc 5000003 'Demo  App' 0 1 1 0
-printf '123 Demo  App\n' >"$T/new_apps.log"
+launch_ts=$(date +%s)
+printf '%s Demo  App\n' "$launch_ts" >"$T/new_apps.log"
 run_interp "$ROOT/backend/collect.sh" >"$T/tick.json"
-python3 - "$T/tick.json" "$OMCONTROL_DB" <<'PY'
+python3 - "$T/tick.json" "$OMCONTROL_DB" "$launch_ts" <<'PY'
 import json, sqlite3, sys
 tick = json.load(open(sys.argv[1]))
 with sqlite3.connect(sys.argv[2]) as db:
@@ -118,7 +119,7 @@ with sqlite3.connect(sys.argv[2]) as db:
 for rows in (tick['processes'], history):
     assert next(p['name'] for p in rows if p['pid'] == 5000003) == 'Demo  App'
 assert 'Demo  App' in meta and 'Demo' not in meta
-assert tick['recent_apps'] == [{'ts': 123, 'name': 'Demo  App'}]
+assert tick['recent_apps'] == [{'ts': int(sys.argv[3]), 'name': 'Demo  App'}]
 PY
 check_eq "comm: embedded spaces preserved in live rows, history, metadata and recent apps" 0 "$?"
 python3 - "$T/tick.json" <<'PY'
