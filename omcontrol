@@ -211,55 +211,40 @@ do_top() {
     from=$((now - range)); to=$now
   fi
   [ "$from" -le "$to" ] || { echo "error: --from ($from) is later than --to ($to)" >&2; exit 1; }
-  OMCONTROL_DB="$DB" OMCONTROL_SORT="$sort" OMCONTROL_FORMAT="$format" python3 - "$from" "$to" "$limit" <<'PY'
+  OMCONTROL_DB="$DB" OMCONTROL_SORT="$sort" OMCONTROL_FORMAT="$format" python3 - "$from" "$to" "$limit" "$SNIPS_DIR/backend" <<'PY'
 import json, os, sqlite3, sys
+sys.path.insert(0, sys.argv[4])
+from proc_history import samples
+
 db = os.environ["OMCONTROL_DB"]
 frm, to, limit = int(sys.argv[1]), int(sys.argv[2]), int(sys.argv[3])
 sort = os.environ.get("OMCONTROL_SORT", "peak")
 fmt = os.environ.get("OMCONTROL_FORMAT", "text")
 con = sqlite3.connect(f"file:{db}?mode=ro", uri=True)
-mrow = con.execute("SELECT mem_total_mb FROM metrics ORDER BY ts DESC LIMIT 1").fetchone()
-memtot = mrow[0] if mrow and mrow[0] else 0
-rows = con.execute(
-    "SELECT ts, procs FROM proc_history WHERE ts>=? AND ts<=? ORDER BY ts",
-    (frm, to)).fetchall()
 agg = {}
-for ts, payload in rows:
-    try:
-        arr = json.loads(payload)
-    except Exception:
-        continue
-    i = 0
-    while i < len(arr):
-        o = arr[i]
-        if isinstance(o, str) and i + 1 < len(arr) and isinstance(arr[i + 1], dict):
-            o = arr[i + 1]
-        if isinstance(o, dict):
-            name = o.get("name", "?")
-            cpu = float(o.get("cpu", 0) or 0)
-            mem = float(o.get("mem", 0) or 0)
-            a = agg.get(name)
-            if a is None:
-                a = [0, 0.0, 0.0, 0.0]
-                agg[name] = a
-            a[0] += 1
-            a[1] += cpu
-            a[2] = max(a[2], cpu)
-            a[3] += mem
-        i += 1
+for ts, p, pct, mb in samples(con, frm, to):
+    name = p.get("name", "?")
+    cpu = float(p.get("cpu") or 0)
+    a = agg.setdefault(name, [0, 0.0, 0.0, 0.0, 0.0])
+    a[0] += 1
+    a[1] += cpu
+    a[2] = max(a[2], cpu)
+    a[3] += pct
+    a[4] = a[4] + mb if a[4] is not None and mb is not None else None
+
 def score(kv):
-    name, (snaps, tot, peak, mem) = kv
-    avg_cpu = tot / snaps if snaps else 0
-    avg_mem_pct = mem / snaps / (memtot or 1) * 100 if snaps else 0
+    name, (snaps, tot, peak, pct, mb) = kv
+    avg_cpu = tot / snaps
+    avg_mem_pct = pct / snaps
     return {"name": name, "snaps": snaps, "avg_cpu": round(avg_cpu, 1), "peak": peak,
-            "avg_mem_mb": round(mem / snaps, 1) if snaps else 0.0,
+            "avg_mem_mb": round(mb / snaps, 1) if mb is not None else None,
             "avg_mem_pct": round(avg_mem_pct, 1),
             "combined": round(avg_cpu + avg_mem_pct, 1)}
 out = [score(kv) for kv in agg.items()]
 if sort == "cpu":
     out.sort(key=lambda x: -x["avg_cpu"])
 elif sort == "mem":
-    out.sort(key=lambda x: -x["avg_mem_mb"])
+    out.sort(key=lambda x: (-x["avg_mem_pct"], -(x["avg_mem_mb"] or 0)))
 elif sort == "combined":
     out.sort(key=lambda x: -x["combined"])
 else:
@@ -268,11 +253,12 @@ out = out[:limit]
 if fmt == "json":
     print(json.dumps({"range_s": [frm, to], "apps": out}))
 elif fmt == "csv":
+    import csv
+    writer = csv.writer(sys.stdout, lineterminator="\n")
     print("name,snaps,avg_cpu_pct,peak_cpu_pct,avg_mem_mb,avg_mem_pct,combined")
     for o in out:
-        print("%s,%d,%.1f,%.1f,%.1f,%.1f,%.1f" % (
-            o["name"], o["snaps"], o["avg_cpu"], o["peak"], o["avg_mem_mb"],
-            o["avg_mem_pct"], o["combined"]))
+        writer.writerow([o["name"], o["snaps"], o["avg_cpu"], "%.1f" % o["peak"],
+                         o["avg_mem_mb"], o["avg_mem_pct"], o["combined"]])
 else:
     print(f"{'NAME':<28} {'AVG%':>7} {'PEAK%':>7} {'AVG %MEM':>9}  SNAPS")
     for o in out:

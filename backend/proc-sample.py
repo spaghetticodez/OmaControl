@@ -11,7 +11,7 @@ usage: proc-sample.py STATE_FILE IO_RATE_OUT [TOP_N]
 stdout       TOP_N lines "pid pcpu pmem comm", highest live CPU first.
              pcpu is % of one core (the ps unit; collect.sh divides by the
              core count), pmem is % of MemTotal.
-IO_RATE_OUT  "pid kbs" lines (storage read+write KB/s) for the listed pids.
+IO_RATE_OUT  "pid kbs rss_mb" lines (storage KB/s and resident MiB).
 STATE_FILE   counters from this tick, read back on the next one.
 
 With no usable baseline (first run, reboot, or a gap over MAX_GAP seconds)
@@ -167,7 +167,7 @@ def main():
 
     with open(io_out, "w") as f:
         for cpu, rss, pid, mem, comm, io_kbs in rows:
-            f.write("%d %.1f\n" % (pid, io_kbs))
+            f.write("%d %.1f %.3f\n" % (pid, io_kbs, rss * PAGE / 1048576))
     out = sys.stdout
     for cpu, rss, pid, mem, comm, io_kbs in rows:
         out.write("%d %.1f %.1f %s\n" % (pid, cpu, mem, comm.replace("\n", " ")))

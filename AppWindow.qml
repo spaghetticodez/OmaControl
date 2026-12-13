@@ -4366,11 +4366,12 @@ PanelWindow {
       if (!dp.stats) return []
       var s = dp.stats
       function r(x) { return Math.round(x * 10) / 10 }
+      function memory(mb, pct) { return mb == null ? r(pct) + " %" : r(mb) + " MB" }
       return [
         { k: "PEAK CPU", v: r(s.max_cpu) + " %" },
         { k: "AVG CPU", v: r(s.avg_cpu) + " %" },
-        { k: "PEAK MEM", v: r(s.max_mem_mb) + " MB" },
-        { k: "AVG MEM", v: r(s.avg_mem_mb) + " MB" },
+        { k: "PEAK MEM", v: memory(s.max_mem_mb, s.max_mem_pct) },
+        { k: "AVG MEM", v: memory(s.avg_mem_mb, s.avg_mem_pct) },
         { k: "PEAK GPU", v: r(s.max_gpu) + " %" },
         { k: "PEAK I/O", v: root.fmtNetFull(s.max_io_kbs) }
       ]

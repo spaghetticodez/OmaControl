@@ -146,4 +146,55 @@ PY
   check_eq "processes: $size rows in live JSON and history" 0 "$?"
 done
 
+# 1 MiB rounds to 0.0% of 16 GiB. Keep measured RSS in new snapshots.
+fake_proc 5000020 Tiny 0 1 $((1048576 / PAGE)) 0
+printf '0\n' >"$T/.omc_proc_min"
+run_interp "$ROOT/backend/collect.sh" >"$T/tick.json"
+check_eq "memory: measured RSS survives percentage rounding" '0.0|1.0' \
+  "$(sqlite3 "$OMCONTROL_DB" "SELECT json_extract(procs,'\$[0].mem'),json_extract(procs,'\$[0].rss_mb') FROM proc_history ORDER BY ts DESC LIMIT 1;")"
+
+# Old snapshots store percentages only. The first metric of their minute
+# supplies total RAM, not the newest row in the database.
+sqlite3 "$OMCONTROL_DB" <<'SQL'
+INSERT INTO metrics(ts,mem_total_mb) VALUES (1202,16000),(1261,32000),(1440,64000);
+INSERT INTO proc_history(ts,procs) VALUES
+ (1200,'[{"name":"Demo","mem":25,"cpu":1},{"name":"Busy","mem":1,"cpu":12}]'),
+ (1260,'[{"name":"Demo","mem":10,"cpu":3}]'),
+ (1320,'[{"name":"Missing","mem":8,"cpu":0}]'),
+ (1380,'[{"name":"Exact","mem":0,"rss_mb":1.25,"cpu":0}]');
+SQL
+run_interp "$ROOT/backend/app-stats.sh" Demo >"$T/stats.json"
+run_interp "$ROOT/backend/app-stats.sh" Missing >"$T/missing.json"
+run_interp "$ROOT/backend/app-stats.sh" Exact >"$T/exact.json"
+top_range() { "$ROOT/omcontrol" top --from 1200 --to 1380 "$@"; }
+top_range --sort combined --json >"$T/top.json"
+top_range --sort mem --csv >"$T/top.csv"
+check_eq "memory: CLI text uses the original percentage" 17.5 \
+  "$(top_range --sort mem | awk '$1 == "Demo" { print $4 }')"
+python3 - "$T" <<'PY'
+import json, pathlib, sys
+root = pathlib.Path(sys.argv[1])
+def load(name):
+    return json.loads((root / (name + '.json')).read_text())
+s = load('stats')
+assert (s['max_mem_mb'], s['avg_mem_mb']) == (4000, 3600), s
+assert (s['max_mem_pct'], s['avg_mem_pct']) == (25, 17.5)
+assert load('missing')['avg_mem_mb'] is None and load('missing')['avg_mem_pct'] == 8
+assert load('exact')['avg_mem_mb'] == round(1.25, 1)
+PY
+check_eq "memory: app stats use matching totals, measured RSS or percentage fallback" 0 "$?"
+python3 - "$T" <<'PY'
+import csv, json, pathlib, sys
+root = pathlib.Path(sys.argv[1])
+rows = json.loads((root / 'top.json').read_text())['apps']
+assert rows[0]['name'] == 'Demo', rows
+assert (rows[0]['avg_mem_mb'], rows[0]['avg_mem_pct'], rows[0]['combined']) == (3600, 17.5, 19.5)
+assert next(r for r in rows if r['name'] == 'Missing')['avg_mem_mb'] is None
+with (root / 'top.csv').open() as f:
+    csv_rows = list(csv.DictReader(f))
+assert csv_rows[0]['name'] == 'Demo' and csv_rows[0]['avg_mem_mb'] == '3600.0'
+assert next(r for r in csv_rows if r['name'] == 'Missing')['avg_mem_mb'] == ''
+PY
+check_eq "memory: top JSON, CSV and combined ranking agree" 0 "$?"
+
 finish

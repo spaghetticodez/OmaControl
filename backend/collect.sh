@@ -657,7 +657,7 @@ PROC_COUNT=$#
 PROCS=$(awk '
   FILENAME == gpumap { gpu[$1]=$2; next }
   FILENAME == swapmap { swap[$1]=$2; next }
-  FILENAME == ratemap { rate[$1]=$2; next }
+  FILENAME == ratemap { rate[$1]=$2; rss[$1]=$3; next }
   {
     # proc-sample.py emits "pid cpu mem comm"; comm may contain spaces.
     name = substr($0, length($1 $2 $3) + 4)
@@ -667,8 +667,8 @@ PROCS=$(awk '
     gpct = (g > 0 && gpu_total > 0) ? g * 100 / gpu_total : 0
     swm = ($1 in swap) ? swap[$1] / 1024 : 0
     ior = ($1 in rate) ? rate[$1] : 0
-    printf "%s{\"pid\":%s,\"cpu\":%.2f,\"mem\":%s,\"swap\":%.1f,\"io_kbs\":%.1f,\"gpu_mem\":%.0f,\"gpu\":%.1f,\"name\":\"%s\"}",
-      sep, $1, c, $3, swm, ior, g, gpct, name
+    printf "%s{\"pid\":%s,\"cpu\":%.2f,\"mem\":%s,\"rss_mb\":%.3f,\"swap\":%.1f,\"io_kbs\":%.1f,\"gpu_mem\":%.0f,\"gpu\":%.1f,\"name\":\"%s\"}",
+      sep, $1, c, $3, rss[$1], swm, ior, g, gpct, name
     sep = ","
   }' gpumap="$GPU_PROC_MAP" swapmap="$PROC_SWAP" ratemap="$PROC_IO_RATE" \
   gpu_total="$GPU_MEM_TOTAL" ncores="$NCORES" "$GPU_PROC_MAP" "$PROC_SWAP" "$PROC_IO_RATE" "$PS_FILE")
