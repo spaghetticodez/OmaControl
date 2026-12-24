@@ -4,6 +4,7 @@ import json
 import os
 import re
 import sqlite3
+import subprocess
 import time
 from pathlib import Path
 
@@ -20,6 +21,115 @@ def live_cost(run, now):
     except (OSError, ValueError, KeyError, TypeError):
         pass
     return {}
+
+
+DRIVE_EVERY = 3600
+UDISKS = 'org.freedesktop.UDisks2'
+
+
+def _plain(text):
+    return ' '.join(re.sub(r'[^\x20-\x7e]|["\\|]', '', str(text)).split())[:60]
+
+
+def read_drives(busctl):
+    """Fixed drives as UDisks sees them; it holds the rights SMART needs.
+    Asks only a UDisks that already runs. Serial numbers are never read."""
+    def call(path, iface, method, *args):
+        out = subprocess.run([busctl, '--system', '--auto-start=no', '--json=short', 'call', UDISKS, path,
+                              iface, method, *args], capture_output=True, timeout=5, check=True).stdout
+        return json.loads(out)['data'][0]
+
+    drives = []
+    objects = call('/org/freedesktop/UDisks2', 'org.freedesktop.DBus.ObjectManager', 'GetManagedObjects')
+    for path, ifs in sorted(objects.items()):
+        def get(iface, key, default=0):
+            return ifs.get(f'{UDISKS}.{iface}', {}).get(key, {}).get('data', default)
+        if f'{UDISKS}.Drive' not in ifs or get('Drive', 'Removable', False) or not get('Drive', 'Size'):
+            continue
+        d = {'name': _plain(get('Drive', 'Model', '')) or 'Drive', 'size_gb': round(get('Drive', 'Size') / 1e9),
+             'kind': 'HDD' if get('Drive', 'RotationRate') > 0 else 'SSD', 'status': 'unknown', 'why': ''}
+        if f'{UDISKS}.NVMe.Controller' in ifs:
+            d['kind'] = 'NVMe'
+            if get('NVMe.Controller', 'SmartUpdated'):
+                # A hot drive is the temperature alert's business, not a failure.
+                bad = [_plain(w) for w in get('NVMe.Controller', 'SmartCriticalWarning', []) if w != 'temperature']
+                attrs = call(path, f'{UDISKS}.NVMe.Controller', 'SmartGetAttributes', 'a{sv}', '0')
+                media = int(attrs.get('media_errors', {}).get('data', 0))
+                d.update(status='failing' if bad else 'warn' if media else 'ok',
+                         why=', '.join(bad) or (f'{media} media errors' if media else ''),
+                         hours=int(get('NVMe.Controller', 'SmartPowerOnHours')))
+                if 'percent_used' in attrs:
+                    d['wear_pct'] = int(attrs['percent_used']['data'])
+        elif get('Drive.Ata', 'SmartSupported', False) and get('Drive.Ata', 'SmartUpdated'):
+            sectors = max(0, int(get('Drive.Ata', 'SmartNumBadSectors')))
+            failing = bool(get('Drive.Ata', 'SmartFailing', False))
+            d.update(status='failing' if failing else 'warn' if sectors else 'ok',
+                     why='SMART self-assessment failed' if failing else f'{sectors} bad sectors' if sectors else '',
+                     hours=int(get('Drive.Ata', 'SmartPowerOnSeconds')) // 3600)
+        drives.append(d)
+    return drives
+
+
+def _cached_drives(run):
+    try:
+        with open(Path(run) / 'drives') as f:
+            data = json.load(f)
+        if isinstance(data['ts'], int) and all(isinstance(d['name'], str) and isinstance(d['status'], str)
+                                               for d in data['drives']):
+            return data
+    except (OSError, ValueError, KeyError, TypeError):
+        pass
+    return None
+
+
+def drive_state(run, now):
+    """The last reading, unless two hourly reads in a row were missed."""
+    data = _cached_drives(run)
+    return data['drives'] if data and 0 <= now - data['ts'] <= 2 * DRIVE_EVERY else []
+
+
+def _toast(msg):
+    try:
+        subprocess.run(['notify-send', '-a', 'OmaControl', '-u', 'critical', 'Drive health', msg], check=False,
+                       timeout=5, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    except (OSError, subprocess.SubprocessError):
+        pass
+
+
+def _alerts_on():
+    path = os.environ.get('OMCONTROL_ALERT_PREFS') or os.path.join(
+        os.environ.get('OMCONTROL_DATA_DIR') or os.path.expanduser('~/.local/share/omcontrol'), 'alert_prefs.json')
+    try:
+        with open(path) as f:
+            return json.load(f).get('enabled', True) not in (False, 0, '0', 'false', 'off', 'no', '')
+    except (OSError, ValueError, AttributeError):
+        return True
+
+
+def refresh_drives(run, now, emit, busctl=None, notify=None):
+    """Hourly. A drive that starts failing is logged and announced once; the
+    run dir is tmpfs, so a drive still failing after a reboot is said again."""
+    old = _cached_drives(run)
+    if old and 0 <= now - old['ts'] < DRIVE_EVERY:
+        return
+    try:
+        drives = read_drives(busctl or os.environ.get('OMC_BUSCTL') or 'busctl')
+    except (OSError, ValueError, KeyError, IndexError, TypeError, AttributeError, subprocess.SubprocessError):
+        drives = []  # no UDisks: say nothing rather than show an old verdict
+    was = {(d['name'], d.get('size_gb')) for d in (old or {'drives': []})['drives'] if d['status'] == 'failing'}
+    for d in drives:
+        if d['status'] == 'failing' and (d['name'], d['size_gb']) not in was:
+            msg = f"Drive {d['name']} reports a failure: {d['why']}"
+            emit(now, 'system_drive', msg)
+            if _alerts_on():
+                (notify or _toast)(msg)
+    path = Path(run) / 'drives'
+    tmp = path.with_name(f'drives.tmp.{os.getpid()}')
+    try:
+        tmp.write_text(json.dumps({'ts': now, 'drives': drives}))
+        os.replace(tmp, path)
+    except OSError:
+        pass
 
 
 def updates(log, cursor, now, emit):
@@ -76,6 +186,10 @@ def record_minute(db, now, psi, *, gap=None, boot=None, log=None):
             pass  # Missing boot metadata must not suppress PSI history.
     if log is None:
         log = os.environ.get('OMC_PACMAN_LOG', '/var/log/pacman.log')
+    # Before the write lock is taken: this can wait on another process.
+    found = []
+    if os.environ.get('OMCONTROL_RUN_DIR'):
+        refresh_drives(os.environ['OMCONTROL_RUN_DIR'], now, lambda *event: found.append(event))
     con = sqlite3.connect(db, timeout=1)
     try:
         with con:
@@ -91,6 +205,8 @@ def record_minute(db, now, psi, *, gap=None, boot=None, log=None):
             def emit(ts, kind, msg):
                 con.execute("INSERT INTO events(ts,type,app,publisher,msg,read) VALUES(?,?,'','',?,1)", (ts, kind, msg))
 
+            for event in found:
+                emit(*event)
             last_boot, last_gap, cursor = prev or (None, gap, 'null')
             if boot and (last_boot is None or boot > last_boot + 2):
                 if now - 1209600 <= boot <= now:

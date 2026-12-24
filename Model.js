@@ -289,6 +289,7 @@ function parsePrivacy(text) {
 function eventRole(kind) {
   if (!kind) return "neutral"
   if (kind === "app_launch" || kind === "new_app") return "ok"
+  if (kind === "system_drive") return "danger"
   if (kind.indexOf("system_") === 0) return "info"
   if (kind === "app_exit") return "neutral"
   if (kind === "cpu_spike" || kind === "mem_spike") return "danger"
@@ -316,6 +317,7 @@ function eventIcon(kind) {
   if (kind === "system_boot") return "\uf011"
   if (kind === "system_resume") return "\uf186"
   if (kind === "system_update") return "\uf019"
+  if (kind === "system_drive") return "\uf0a0"
   if (kind === "app_launch" || kind === "new_app") return "\uf00a"
   if (kind === "app_exit") return "\uf2d8"
   if (kind === "cpu_spike" || kind === "mem_spike") return "\uf496"
@@ -324,4 +326,28 @@ function eventIcon(kind) {
       || kind === "suspicious_app") return "\uf132"
   if (kind.indexOf("user_") === 0) return "\uf013"
   return "\uf0c3"
+}
+
+// ---- drive health (hourly reading from the collector)
+
+function driveSummary(drives) {
+  if (!drives || !drives.length) return { text: "", level: "" }
+  var worst = null, healthy = 0, blind = 0, wear = -1
+  for (var i = 0; i < drives.length; i++) {
+    var d = drives[i]
+    if (d.status === "failing" && (!worst || worst.status !== "failing")) worst = d
+    else if (d.status === "warn" && !worst) worst = d
+    else if (d.status === "ok") healthy++
+    else if (d.status === "unknown") blind++
+    if (typeof d.wear_pct === "number" && d.wear_pct > wear) wear = d.wear_pct
+  }
+  if (worst)
+    return { text: (worst.status === "failing" ? "Drive failing" : "Drive warning") + " · " + worst.name
+                   + (worst.why ? " · " + worst.why : ""),
+             level: worst.status === "failing" ? "danger" : "warn" }
+  var parts = []
+  if (healthy) parts.push(healthy + " healthy")
+  if (blind) parts.push(blind + " without health data")
+  if (wear >= 0) parts.push("wear up to " + wear + "%")
+  return { text: "Drives · " + parts.join(" · "), level: "ok" }
 }

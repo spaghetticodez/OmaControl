@@ -10,6 +10,9 @@
 # Tests must never reach the live desktop session: no toasts (notify-send),
 # no hyprctl, no systemd --user or PipeWire calls against the real session.
 unset DBUS_SESSION_BUS_ADDRESS HYPRLAND_INSTANCE_SIGNATURE DISPLAY WAYLAND_DISPLAY XDG_RUNTIME_DIR
+# Nor the system bus: the collector's drive check talks to UDisks through this.
+: "${OMC_BUSCTL:=/nonexistent/busctl}"
+export OMC_BUSCTL
 
 CHECKS=0
 FAILS=0

@@ -660,6 +660,7 @@ PanelWindow {
   function eventKindLabel(kind) {
     if (kind === "app_launch" || kind === "new_app") return "Launch"
     if (kind === "app_exit") return "Exit"
+    if (kind === "system_drive") return "Drive health"
     if (kind === "cpu_spike" || kind === "mem_spike") return "Spike"
     if (kind === "mic_access") return "Mic access"
     if (kind === "cam_access") return "Camera access"
@@ -679,6 +680,7 @@ PanelWindow {
       case "app_launch":
       case "new_app": return "An application was launched. First-seen launches are recorded so you can spot something that started running without you realising."
       case "app_exit": return "A previously-running application exited (left the process list)."
+      case "system_drive": return "A drive's own health check (SMART) started reporting a failure. Back up its data and plan a replacement."
       case "cpu_spike": return "System CPU load across all cores peaked above 95% during a 0.2s sample window."
       case "mem_spike": return "System memory usage exceeded 92% — only a small amount of RAM was free at that moment."
       case "mic_access": return "An application accessed the microphone."
@@ -1551,9 +1553,21 @@ PanelWindow {
             }
           }
           Text {
+            id: drivesLine
+            readonly property var drives: Model.driveSummary(root.sample.drives)
+            anchors.right: parent.right
+            anchors.verticalCenter: pressureRow.verticalCenter
+            visible: !root.compact && text !== ""
+            font.family: root.contentFontFamily
+            font.pixelSize: Style.font.caption
+            color: drives.level === "danger" ? root.urgent : drives.level === "warn" ? root.warn : root.dim2
+            text: drives.text
+          }
+          Text {
             anchors.left: pressureRow.right
             anchors.leftMargin: Style.space(16)
-            anchors.right: parent.right
+            anchors.right: drivesLine.visible ? drivesLine.left : parent.right
+            anchors.rightMargin: drivesLine.visible ? Style.space(16) : 0
             anchors.verticalCenter: pressureRow.verticalCenter
             visible: !root.compact && width > 0
             horizontalAlignment: Text.AlignRight
@@ -3699,6 +3713,7 @@ PanelWindow {
       if (k === "system_boot") return "Boot"
       if (k === "system_resume") return "Resume"
       if (k === "system_update") return "Update"
+      if (k === "system_drive") return "Drive"
       if (k === "app_exit") return "Exit"
       if (k === "cpu_spike" || k === "mem_spike") return "Spike"
       if (k === "mic_access") return "Mic"

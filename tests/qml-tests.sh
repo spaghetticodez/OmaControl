@@ -37,6 +37,11 @@ for c in $(sed -n 's/^  component \([A-Za-z]*\):.*/\1/p' "$window"); do
 done
 check_eq "window: every inline component is used" "" "$unused"
 
+check_run "drives: the Activity line reads the drive summary, coloured by its level" \
+  awk '/Model.driveSummary\(root.sample.drives\)/ { summary = 1 }
+       /drives.level === "danger" \? root.urgent/ { colour = 1 }
+       END { exit !(summary && colour) }' "$window"
+
 check_run "NET: process and app rows never substitute host traffic" \
   awk '/id: arNet$/ { app = 1 }
        app && /text: .*ar.app/ { own = 1 }
@@ -263,6 +268,25 @@ JS
          /key: "gpu".*label: "VRAM"/ { col = 1 }
          /OMCPill .*label: "GPU"/ { device = 1 }
          END { exit !(!bad && cpu && vram == 2 && col && device) }' "$window"
+  node - "$DIR/../Model.js" <<'JS'
+const fs = require('fs'), vm = require('vm'), assert = require('assert').strict;
+const Model = {};
+vm.runInNewContext(fs.readFileSync(process.argv[2], 'utf8').replace(/^\.pragma library/m, ''), Model);
+const d = (status, extra) => Object.assign({name:'Fast One', status, why:''}, extra);
+const sum = list => { const s = Model.driveSummary(list); return s.level + '|' + s.text; };
+assert.equal(sum(undefined), '|');
+assert.equal(sum([]), '|');
+assert.equal(sum([d('ok', {wear_pct:7}), d('ok', {wear_pct:1})]), 'ok|Drives · 2 healthy · wear up to 7%');
+assert.equal(sum([d('ok')]), 'ok|Drives · 1 healthy');
+assert.equal(sum([d('ok'), d('unknown')]), 'ok|Drives · 1 healthy · 1 without health data');
+assert.equal(sum([d('unknown')]), 'ok|Drives · 1 without health data');
+assert.equal(sum([d('ok'), d('warn', {name:'Old', why:'3 bad sectors'})]), 'warn|Drive warning · Old · 3 bad sectors');
+assert.equal(sum([d('warn', {name:'Old', why:'x'}), d('failing', {name:'Dying', why:'spare'})]), 'danger|Drive failing · Dying · spare');
+assert.equal(Model.eventRole('system_drive'), 'danger');
+assert.equal(Model.eventRole('system_boot'), 'info');
+assert.notEqual(Model.eventIcon('system_drive'), Model.eventIcon('unheard_of'));
+JS
+  check_eq "drives: summary names the worst drive, healthy ones are counted" 0 "$?"
   # The window is created with the bar and stays loaded: nothing in it may
   # tick while it is closed.
   check_run "window: no timer runs unconditionally while it is closed" \

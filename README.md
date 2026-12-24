@@ -51,6 +51,14 @@ as read events without notifications. Upgrade tracking starts at the end of
 `/var/log/pacman.log` if readable. Only counts and versions of Omarchy,
 linux-omarchy, NVIDIA utilities, Hyprland and Quickshell are recorded.
 
+**Drive health** is read once an hour from UDisks, when it is already
+running: the SMART verdict of each fixed drive, bad sectors or media errors,
+and NVMe wear. Activity shows one line, for example `Drives · 2 healthy ·
+wear up to 4%`. A drive that starts reporting a failure turns the line red,
+is logged as an event and raises one critical notification (none when alerts
+are switched off). Serial numbers are not read. `omcontrol status --json`
+lists the drives under `drives`.
+
 The plugin folder also has a command-line tool:
 
 ```bash

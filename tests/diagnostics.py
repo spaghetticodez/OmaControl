@@ -96,4 +96,90 @@ con.execute('delete from pressure')
 con.commit()
 tick()
 assert con.execute('select count(*) from pressure').fetchone()[0] == 1
-print('pressure, status, markers, rotation, stale data and pruning OK')
+
+# ---- drive health: a stub busctl plays UDisks; nothing reaches the system bus
+from diagnostics import drive_state, refresh_drives
+calls = base / 'busctl.calls'
+objects = base / 'udisks.json'
+stub = base / 'busctl'
+stub.write_text(f"""#!/bin/sh
+printf '%s\\n' "$*" >>'{calls}'
+case "$*" in
+  *--auto-start=no*) ;;
+  *) exit 9 ;;
+esac
+case "$*" in
+  *GetManagedObjects*) cat '{objects}' ;;
+  *SmartGetAttributes*) printf '%s' '{{"type":"a{{sv}}","data":[{{"percent_used":{{"type":"y","data":7}},"media_errors":{{"type":"t","data":0}}}}]}}' ;;
+esac
+""")
+stub.chmod(0o700)
+def v(t, d):
+    return {'type': t, 'data': d}
+def nvme(model, warn, updated=1, size=10**12, removable=False):
+    return {'org.freedesktop.UDisks2.Drive': {'Model': v('s', model), 'Size': v('t', size),
+                                              'Removable': v('b', removable), 'RotationRate': v('i', 0),
+                                              'Serial': v('s', 'SECRET-SERIAL')},
+            'org.freedesktop.UDisks2.NVMe.Controller': {'SmartUpdated': v('t', updated),
+                                                        'SmartCriticalWarning': v('as', warn),
+                                                        'SmartPowerOnHours': v('t', 5774)}}
+def udisks(**drives):
+    objects.write_text(json.dumps({'type': 'a{oa{sa{sv}}}', 'data': [{
+        '/org/freedesktop/UDisks2/drives/' + k: d for k, d in drives.items()} | {
+        '/org/freedesktop/UDisks2/block_devices/x': {'org.freedesktop.UDisks2.Block': {}}}]}))
+sata = {'org.freedesktop.UDisks2.Drive': {'Model': v('s', 'Old "Spinner"\n'), 'Size': v('t', 2 * 10**12),
+                                          'Removable': v('b', False), 'RotationRate': v('i', 7200)},
+        'org.freedesktop.UDisks2.Drive.Ata': {'SmartSupported': v('b', True), 'SmartUpdated': v('t', 1),
+                                              'SmartFailing': v('b', False), 'SmartNumBadSectors': v('x', 3),
+                                              'SmartPowerOnSeconds': v('t', 7200)}}
+udisks(a=nvme('Fast One', ['temperature']), b=sata, usb=nvme('Stick', [], removable=True),
+       blind=nvme('No Smart', [], updated=0))
+run, toasts = base / 'drives-run', []
+run.mkdir()
+def refresh(t):
+    events = []
+    refresh_drives(run, t, lambda ts, kind, msg, read=1: events.append((kind, msg, read)),
+                   busctl=str(stub), notify=toasts.append)
+    return events
+assert refresh(now) == [] and toasts == []
+got = {d['name']: d for d in drive_state(run, now)}
+assert set(got) == {'Fast One', 'Old Spinner', 'No Smart'}, got           # removable left out, name cleaned
+assert got['Fast One'] == {'name': 'Fast One', 'size_gb': 1000, 'kind': 'NVMe', 'status': 'ok', 'why': '',
+                           'wear_pct': 7, 'hours': 5774}, got['Fast One']  # a hot drive is not a failing drive
+assert (got['Old Spinner']['status'], got['Old Spinner']['why'], got['Old Spinner']['hours']) == ('warn', '3 bad sectors', 2), got
+assert got['No Smart']['status'] == 'unknown'
+assert 'SECRET' not in (run / 'drives').read_text()
+n = len(calls.read_text().splitlines())
+assert refresh(now + 3599) == [] and len(calls.read_text().splitlines()) == n   # cached for an hour
+udisks(a=nvme('Fast One', ['spare', 'temperature']), b=sata)
+ev = refresh(now + 3600)
+assert ev == [('system_drive', 'Drive Fast One reports a failure: spare', 1)] and len(toasts) == 1, (ev, toasts)
+assert 'Fast One' in toasts[0]
+assert refresh(now + 7200) == [] and len(toasts) == 1                          # still failing: said once
+assert drive_state(run, now + 7200)[0]['status'] == 'failing'
+assert drive_state(run, now + 7200 + 7201) == []                               # two missed reads: stale, not shown
+udisks(a=nvme('Fast One', []), b=sata)
+assert refresh(now + 10800) == []
+udisks(a=nvme('Fast One', ['degraded']), b=sata)
+assert len(refresh(now + 14400)) == 1 and len(toasts) == 2                     # recovered, then failing again
+(base / 'alert_prefs.json').write_text('{"enabled": false}')
+udisks(b=dict(sata, **{'org.freedesktop.UDisks2.Drive.Ata': dict(sata['org.freedesktop.UDisks2.Drive.Ata'], SmartFailing=v('b', True))}))
+os.environ['OMCONTROL_ALERT_PREFS'] = str(base / 'alert_prefs.json')
+assert len(refresh(now + 18000)) == 1 and len(toasts) == 2                     # alerts off: logged, no pop-up
+del os.environ['OMCONTROL_ALERT_PREFS']
+(base / 'alert_prefs.json').unlink()
+for broken in ('not json', '{"data": [42]}', ''):                              # UDisks absent or garbled
+    objects.write_text(broken)
+    assert refresh(now + 30000) == [] and drive_state(run, now + 30000) == []
+    (run / 'drives').unlink()
+refresh_drives(run, now, lambda *a, **k: None, busctl=str(base / 'missing'), notify=toasts.append)
+assert drive_state(run, now) == [] and len(toasts) == 2
+# End to end: the collector's minute pass fills the cache, window and CLI read it.
+udisks(a=nvme('Fast One', []))
+env['OMC_BUSCTL'] = str(stub)
+assert json.loads((base / 'run/drives').read_text())['drives'] == []    # earlier ticks: no bus, read once
+(base / 'run/drives').unlink()
+tick()
+assert [d['status'] for d in sample()['drives']] == ['ok']
+assert json.loads(sp.check_output([root / 'omcontrol', 'status', '--json'], env=env))['drives'][0]['name'] == 'Fast One'
+print('pressure, status, markers, rotation, stale data, pruning and drive health OK')
