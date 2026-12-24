@@ -87,7 +87,7 @@ cleanup() {
   rm -f -- "$CPU_PRE" "$CPU_POST" "$DS_PRE" "$DS_POST" "$NET_CUR" "$DISKIO" \
     "$PS_FILE" "$PROC_IO_RATE" "$PROC_SWAP" "$NET_STATE_NEW" "$NETPROCS_FILE" \
     "$CUR_NAMES" "$PROMOTE" "$DATA_DIR/.seen.$$" "$RUN/gpu0.xml.tmp.$$" \
-    "$RUN/gpu.info.tmp.$$" "$RUN/gpu.procs.tmp.$$" "$RUN/proc.live.tmp.$$"
+    "$RUN/gpu.info.tmp.$$" "$RUN/gpu.procs.tmp.$$" "$RUN/proc.live.tmp.$$" "$RUN/.omc_psi.$$"
 }
 trap cleanup EXIT
 trap 'exit 1' INT TERM
@@ -98,7 +98,10 @@ trap 'exit 1' INT TERM
 # thread-summed and can exceed 100% (300% = 3 cores of work); it is divided
 # by the core count (NCORES, counted from /proc/stat below) so every surface
 # reports average CPU across cores instead.
-python3 "$SELF_DIR/proc-sample.py" "$RUN/proc.state" "$PROC_IO_RATE" 20 >"$PS_FILE" 2>/dev/null
+python3 "$SELF_DIR/proc-sample.py" "$RUN/proc.state" "$PROC_IO_RATE" 20 "$RUN/.omc_psi.$$" >"$PS_FILE" 2>/dev/null
+if ! read -r CLOCK_HZ PSI <"$RUN/.omc_psi.$$"; then
+  CLOCK_HZ=0 PSI='{"cpu":null,"mem":null,"io":null}'
+fi
 [ -f "$PROC_IO_RATE" ] || : >"$PROC_IO_RATE"
 
 # --- Swap per process (VmSwap in kB) ---
@@ -709,12 +712,6 @@ sqlite3 -bail -cmd ".timeout 1500" "$DB" <<SQL 2>/dev/null || exit 1
 $SQL
 SQL
 
-# Publish the same bounded rows as the bar, independently of minute history.
-# Atomic replacement lets a concurrent window poll see only complete ticks.
-if printf '{"ts":%s,"procs":[%s]}\n' "$NOW" "$PROCS" >"$RUN/proc.live.tmp.$$"; then
-  mv -f "$RUN/proc.live.tmp.$$" "$RUN/proc.live" || rm -f "$RUN/proc.live.tmp.$$"
-fi
-
 # --- Persist per-process snapshot once per minute (chart drill-down) + refresh
 #     app metadata (publisher/verified/desc; cached in app_meta) ---
 PROC_MIN=$((NOW / 60))
@@ -725,7 +722,7 @@ if [ "$PROC_MIN" -gt "$_v" ]; then
   omc_prune_launches "$((NOW - 1209600))" || exit 1
   # Prune stale temp files from past invocations that got killed mid-run.
   find "$DATA_DIR" "$RUN" -maxdepth 1 -type f -mmin +30 -regextype posix-extended \
-    -regex '.*/(\.omc_(cpu_pre|cpu_post|disk_pre|disk_post|net_cur|diskio|ps|proc_io_rate|proc_swap|netprocs)|\.(cur_names_min|promote|seen)|net\.state\.new|(gpu0\.xml|gpu\.info|gpu\.procs|proc\.live|\.omc_netprocs_base)\.tmp)\.[0-9]+' \
+    -regex '.*/(\.omc_(cpu_pre|cpu_post|disk_pre|disk_post|net_cur|diskio|ps|psi|proc_io_rate|proc_swap|netprocs)|\.(cur_names_min|promote|seen)|net\.state\.new|(gpu0\.xml|gpu\.info|gpu\.procs|proc\.live|\.omc_netprocs_base)\.tmp)\.[0-9]+' \
     -delete 2>/dev/null
   PER_PROC_NET="1"
   if [ -f "$DATA_DIR/metrics_prefs.json" ] &&
@@ -744,10 +741,16 @@ if [ "$PROC_MIN" -gt "$_v" ]; then
     : >"$NETPROCS_FILE"
   fi
   PROC_JSON=$(
-    PROCS_RAW="$PROCS" OMC_NETPROCS="$NETPROCS_FILE" python3 - "$SELF_DIR" <<'PY'
-import json, os, sys
+    PROCS_RAW="$PROCS" OMC_NETPROCS="$NETPROCS_FILE" python3 - "$SELF_DIR" "$DB" "$NOW" "$PSI" <<'PY'
+import json, os, sqlite3, sys
 sys.path.insert(0, sys.argv[1])
 from proc_history import process_starts
+from diagnostics import record_minute
+try:
+    record_minute(sys.argv[2], int(sys.argv[3]), json.loads(sys.argv[4]))
+except (OSError, ValueError, sqlite3.Error):
+    # Optional diagnostics must never prevent process history being saved.
+    print('omcontrol: minute diagnostics unavailable', file=sys.stderr)
 raw = os.environ.get("PROCS_RAW", "").strip()
 net = []
 try:
@@ -938,12 +941,29 @@ THRESHOLDS_JSON=$TH_L2
 
 # Prunes and metric-spike events are folded into the single sqlite3 call above.
 
+# Linux stat fields 14..17 include the shell and its reaped helpers. Measure
+# through collection, before JSON delivery and cleanup; no timing subprocess.
+CPU_MS=null WALL_MS=null
+if [ "$CLOCK_HZ" -gt 0 ] && read -r stat_line <"/proc/$$/stat" && read -r up _ </proc/uptime; then
+  # Only the state letter and numeric fields follow the last ') '.
+  set -- ${stat_line##*)}
+  CPU_MS=$(((${12} + ${13} + ${14} + ${15}) * 1000 / CLOCK_HZ))
+  WALL_MS=$((${up%.*} * 1000 + (1${up#*.} - 100) * 10 - ${20} * 1000 / CLOCK_HZ))
+  [ "$WALL_MS" -ge 0 ] || WALL_MS=0
+fi
+DIAG="\"psi\":$PSI,\"collector_cpu_ms\":$CPU_MS,\"collector_wall_ms\":$WALL_MS"
+# Publish cost and live process rows atomically for the CLI and window.
+if printf '{"ts":%s,%s,"procs":[%s]}\n' "$NOW" "$DIAG" "$PROCS" >"$RUN/proc.live.tmp.$$"; then
+  mv -f "$RUN/proc.live.tmp.$$" "$RUN/proc.live" || rm -f "$RUN/proc.live.tmp.$$"
+fi
+
 # --- Output JSON ---
 # Capped as a last resort: a malfunctioning producer must never be able to
 # retain unbounded output in the long-lived shell. 262 KB is far above the
 # ~10 KB this blob realistically reaches.
 /usr/bin/head -c "${OMCONTROL_MAX_OUT_BYTES:-1048576}" 2>/dev/null <<ENDJSON
 {
+  $DIAG,
   "cpu_pct": $CPU_PCT,
   "cores": $CORES,
   "load_1": $LOAD_1,

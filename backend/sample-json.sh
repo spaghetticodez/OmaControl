@@ -516,6 +516,18 @@ except Exception:
     pass
 events.sort(key=lambda x: -x["ts"])
 events = events[:200]
+# Timeline pins remain available when a busy day pushes them out of Events.
+seen_ids = {e['id'] for e in events if e['source'] == 'event'}
+milestones = [dict(source='event', id=i, ts=t, kind=k, app='', publisher='', msg=m, read=1)
+              for i, t, k, m in con.execute(
+                  "SELECT id,ts,type,msg FROM events WHERE ts >= ? AND type GLOB 'system_*' ORDER BY ts DESC LIMIT 100",
+                  (NOW - 86400,)) if i not in seen_ids]
+from diagnostics import live_cost
+try:
+    pressure_history = [dict(ts=t, cpu=c, mem=m, io=i) for t, c, m, i in con.execute(
+        'SELECT ts,cpu,mem,io FROM pressure WHERE ts > ? ORDER BY ts', (NOW - 86400,))]
+except sqlite3.OperationalError:  # no minute yet on a v6-only database
+    pressure_history = []
 
 def jload(s, fallback):
     """Parse a JSON env var; corrupt content must not panic the whole output."""
@@ -525,7 +537,7 @@ def jload(s, fallback):
     except Exception:
         return fallback
 
-print(json.dumps({
+payload = {
     "cpu": float(os.environ.get("CPU", "0") or 0),
     "mem": int(os.environ.get("MEM", "0") or 0),
     "gpu": float(os.environ.get("GPU", "0") or 0),
@@ -546,11 +558,24 @@ print(json.dumps({
     "catalog": catalog,
     "alerts": alerts,
     "events": events,
+    "milestones": milestones,
+    "pressure_history": pressure_history,
+    **live_cost(os.environ['OMCONTROL_RUN_DIR'], NOW),
     "alert_prefs": _prefsobj,
     "alert_profile": ALERT_PROFILE,
     "alert_thresholds": {k: float(v) for k, v in TH.items()},
     "disabled": disabled,
     "perms": {k: v for k, v in perms.items()},
-}))
+}
+# Drop optional history before it can push a valid window response over the cap.
+limit = int(os.environ['OMCONTROL_MAX_OUT_BYTES'])
+encoded = json.dumps(payload, separators=(',', ':'))
+for key in ('pressure_history', 'milestones', 'snaps'):
+    if len(encoded) < limit:
+        break
+    payload[key] = []
+    encoded = json.dumps(payload, separators=(',', ':'))
+if len(encoded) < limit:
+    print(encoded)  # otherwise the window keeps the previous complete sample
 PY
 } | /usr/bin/head -c "${OMCONTROL_MAX_OUT_BYTES:-1048576}" 2>/dev/null

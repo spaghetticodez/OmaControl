@@ -36,6 +36,20 @@ def clock():
     return float(fixed) if fixed else time.monotonic()
 
 
+def pressure(name):
+    """PSI 'some' avg10: percent of time one or more tasks were stalled."""
+    try:
+        with open(os.path.join(PROC, 'pressure', name), 'rb') as f:
+            fields = f.readline(256).split()
+        if fields[0] == b'some' and fields[1].startswith(b'avg10='):
+            value = float(fields[1][6:])
+            if 0 <= value <= 100:
+                return value
+    except (OSError, ValueError, IndexError):
+        pass
+    return 'null'
+
+
 def mem_total_bytes():
     try:
         with open(os.path.join(PROC, "meminfo")) as f:
@@ -132,6 +146,12 @@ def main():
         return 2
     state_path, io_out = sys.argv[1], sys.argv[2]
     top_n = int(sys.argv[3]) if len(sys.argv) > 3 else 20
+
+    if len(sys.argv) > 4:
+        # Only numeric values or JSON null reach the shell. No extra interpreter.
+        with open(sys.argv[4], 'w') as f:
+            print(HZ, '{"cpu":%s,"mem":%s,"io":%s}' % tuple(
+                pressure(k) for k in ('cpu', 'memory', 'io')), file=f)
 
     prev_t, prev = load_state(state_path)
     now = clock()

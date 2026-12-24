@@ -72,10 +72,13 @@ do_status() {
   local now
   now=$(date +%s)
   if [ "${1:-}" = "--json" ]; then
-    python3 - "$DB" "$now" <<'PY'
+    omc_run_dir
+    python3 -I - "$DB" "$now" "$SNIPS_DIR/backend" <<'PY'
 import json, os, sqlite3, sys
+sys.path.insert(0, sys.argv[3])
+from diagnostics import live_cost
 db, now = sys.argv[1], int(sys.argv[2])
-out = {"now": now, "db_path": db}
+out = {"now": now, "db_path": db, **live_cost(os.environ['OMCONTROL_RUN_DIR'], now)}
 try:
     out["db_size_bytes"] = os.path.getsize(db)
 except OSError:
@@ -174,7 +177,12 @@ do_prune() {
   exec 9>"$OMCONTROL_DATA_DIR/.omc_collect.lock" || exit 1
   flock -w 5 9 || { echo 'collector busy' >&2; exit 1; }
   now=$(date +%s)
+  local pressure_prune=""
+  if [ "$(sqlite3 -cmd '.timeout 1500' "$DB" "SELECT count(*) FROM sqlite_master WHERE type='table' AND name='pressure';")" = 1 ]; then
+    pressure_prune="DELETE FROM pressure WHERE ts < $((now - keep_metrics));"
+  fi
   sqlite3 -bail -cmd ".timeout 1500" "$DB" "BEGIN IMMEDIATE;
+    $pressure_prune
     DELETE FROM metrics WHERE ts < $((now - keep_metrics));
     DELETE FROM proc_history WHERE ts < $((now - keep_procs));
     DELETE FROM events WHERE ts < $((now - keep_events));

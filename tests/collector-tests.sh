@@ -333,4 +333,7 @@ STUB
 run_interp "$T/df-check/collect.sh" >/dev/null
 check_eq "collect: df skips network mounts and firmware variables" "-P -l -x efivarfs" "$(cat "$T/df.args")"
 
+python3 "$DIR/diagnostics.py"
+check_eq "diagnostics: pressure, collector cost and quiet system markers" 0 "$?"
+
 finish
