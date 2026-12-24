@@ -1140,6 +1140,13 @@ PanelWindow {
     root.runBackend("events.sh", ["read", String(ev.id), ev.source])
     root.refreshSoon()
   }
+  function clearEvent(ev) {
+    if (!ev || (ev.source !== "event" && ev.source !== "privacy")) return
+    root.runBackend("events.sh", ["delete", String(ev.id), ev.source])
+    var d = root.eventDetail
+    if (d && d.id === ev.id && d.source === ev.source) root.eventDetail = null
+    root.refreshSoon()
+  }
   function markAllEventsRead() { root.runBackend("events.sh", ["read-all"]); missingNsTimer() }
   function clearEvents() { root.runBackend("events.sh", ["clear"]); missingNsTimer() }
   function setAlertPref(type, mode) { root.runBackend("alert-prefs.sh", ["set", type, mode]) }
@@ -2422,6 +2429,7 @@ PanelWindow {
               width: eventList.width
               event: modelData
               onMarkRead: function(ev) { root.markEventRead(ev) }
+              onClear: function(ev) { root.clearEvent(ev) }
               onKill: function(name) { root.appAction("kill", name) }
               onDisable: function(name) { root.disableApp(name) }
               onEnable: function(name) { root.enableApp(name) }
@@ -3804,6 +3812,7 @@ PanelWindow {
     id: evr
     property var event: ({})
     signal markRead(var ev)
+    signal clear(var ev)
     signal kill(string name)
     signal disable(string name)
     signal enable(string name)
@@ -3961,6 +3970,10 @@ PanelWindow {
         visible: evr.unread
         label: "Mark read"
         onChosen: evr.markRead(evr.event)
+      }
+      ActionChip {
+        label: "Clear"
+        onChosen: evr.clear(evr.event)
       }
       ActionChip {
         visible: evr.hasApp

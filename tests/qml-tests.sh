@@ -26,6 +26,10 @@ check_run "events: menu and details both pass the full row to markEventRead" \
        /onMarkRead: .*root.markEventRead\(ev\)/ { handler = 1 }
        /if \(!ev.read\) root.markEventRead\(ev\)/ { details = 1 }
        END { exit !(menu && handler && details) }' "$window"
+check_run "events: the row menu clears one event through clearEvent" \
+  awk '/onChosen: evr.clear\(evr.event\)/ { menu = 1 }
+       /onClear: .*root.clearEvent\(ev\)/ { handler = 1 }
+       END { exit !(menu && handler) }' "$window"
 
 check_run "NET: process and app rows never substitute host traffic" \
   awk '/id: arNet$/ { app = 1 }
@@ -100,6 +104,20 @@ assert.equal(ctx.actionProc.command, undefined);
 assert.equal(ctx.backendProc.command.at(-1), 'backend/focus-browser.sh');
 Model.nextAction(ctx.backendProc);
 assert.equal(ctx.backendProc.command.slice(-4).join(' '), 'backend/events.sh read 42 privacy');
+// Clearing one event: its own row and source, and the open details close.
+let refreshed = 0;
+root.refreshSoon = () => refreshed++;
+bind('clearEvent');
+const shown = {id:7, source:'privacy'};
+root.eventDetail = shown;
+root.clearEvent({id:9, source:'nowhere'});
+root.clearEvent(null);
+assert.deepEqual([ctx.backendProc.queue.length, refreshed, root.eventDetail], [0, 0, shown]);
+root.clearEvent({id:9, source:'event'});
+assert.equal(root.eventDetail, shown);
+root.clearEvent(shown);
+assert.deepEqual(ctx.backendProc.queue.map(c => c.slice(-3).join(' ')), ['delete 9 event', 'delete 7 privacy']);
+assert.deepEqual([refreshed, root.eventDetail], [2, null]);
 assert.match(src, /id: backendProc\s+clearEnvironment: true\s+environment: root.trustedEnv/);
 assert.match(src, /id: actionProc[^}]*environment: root.guiEnv/);
 JS

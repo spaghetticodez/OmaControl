@@ -111,4 +111,17 @@ check_eq "events: failed read-all leaves ordinary rows untouched" 0 \
 check_eq "events: old read ID syntax still marks an ordinary event" ok "$(events read 2)"
 check_eq "events: legacy read cannot change privacy flags" '{"count": 1, "color": "danger"}' "$(run)"
 
+# Clearing one row: only that row of that source goes, and the bell follows.
+events delete 4 bogus >/dev/null 2>&1
+check_eq "events: delete rejects an unknown source" 1 "$?"
+events delete "4 OR 1" privacy >/dev/null 2>&1
+check_eq "events: delete rejects an invalid ID" 1 "$?"
+check_eq "events: rejected deletes remove nothing" \
+  'event:1:1 event:2:1 privacy:1:1 privacy:2:1 privacy:3:1 privacy:4:0' "$(feed)"
+check_eq "events: delete one privacy row" ok "$(events delete 4 privacy)"
+check_eq "events: bell drops the deleted unread row" '{"count": 0, "color": "dim"}' "$(run)"
+check_eq "events: delete one ordinary row" ok "$(events delete 2 event)"
+check_eq "events: same ID in the other source survives" \
+  'event:1:1 privacy:1:1 privacy:2:1 privacy:3:1' "$(feed)"
+
 finish
