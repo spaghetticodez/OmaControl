@@ -141,7 +141,7 @@ const snap = {ts:120, procs:[
   {name:'Video',cpu:2,mem:5,gpu:18.5,io_kbs:0,nr:1,nt:6}]};
 const root = {sample:{snaps:[snap],p_list:[]},chartPtsRaw:[{ts:120,v:321}],fmtTime:String,perProcNet:true};
 for (const name of ['nearestSnap','netRate','snapshotValue','rankSnapshot','hoverRows','topAt','fmtRangePeak','fmtRangeVal',
-                    'rangeMetricLabel','snapHasMetric','buildRangeSummary']) {
+                    'rangeMetricLabel','snapHasMetric','buildRangeSummary','seriesFor','computeChartEvents']) {
   const body = src.match(new RegExp('^  function ' + name + '\\([^]*?\\n  }', 'm'));
   if (body) root[name] = vm.runInNewContext('(' + body[0] + ')', {root,Model});
 }
@@ -163,6 +163,21 @@ const range = root.buildRangeSummary(119,121);
 assert.equal(range.devPeak,321); assert.equal(range.rows.length,0);
 assert.equal(root.hoverRows(snap).length,0);
 assert.equal(snap.procs[0].name,'CPU');
+root.sample.history_1h = [];
+root.sample.pressure_history = [{ts:60,cpu:null,mem:null,io:null},{ts:120,cpu:0,mem:1,io:2}];
+for (const [key,v] of [['cpu',0],['mem',1],['io',2]]) {
+  root.selMetric = 'psi_' + key;
+  const points = root.seriesFor(root.selMetric,900);
+  assert.equal(points.length,1); assert.equal(points[0].v,v);
+  assert.equal(root.fmtRangePeak(root.selMetric,0.03),'0.03%');
+  assert.equal(root.hoverRows(snap).length,0);
+  assert.equal(root.topAt(120,1).length,0);
+  assert.equal(root.buildRangeSummary(119,121).rows.length,0);
+}
+root.sample.events = []; root.sample.milestones = [{kind:'system_boot',ts:60}];
+root.alertPrefs = {}; root.chartShown = () => true; root.sensitivityForKind = () => null;
+assert.equal(root.computeChartEvents().length,1);
+root.alertPrefs.enabled = false; assert.equal(root.computeChartEvents().length,0);
 assert.match(src, /root\.hoverRows\(sel\)/);
 JS
   check_eq "charts: hover, click and range use the selected metric, never CPU as a process count" 0 "$?"

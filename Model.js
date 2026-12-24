@@ -250,6 +250,7 @@ function parsePrivacy(text) {
 function eventRole(kind) {
   if (!kind) return "neutral"
   if (kind === "app_launch" || kind === "new_app") return "ok"
+  if (kind.indexOf("system_") === 0) return "info"
   if (kind === "app_exit") return "neutral"
   if (kind === "cpu_spike" || kind === "mem_spike") return "danger"
   if (kind === "mic_access" || kind === "cam_access" || kind === "location_access") return "info"
@@ -273,6 +274,9 @@ function eventTypeColor(kind) {
 }
 
 function eventIcon(kind) {
+  if (kind === "system_boot") return "\uf011"
+  if (kind === "system_resume") return "\uf186"
+  if (kind === "system_update") return "\uf019"
   if (kind === "app_launch" || kind === "new_app") return "\uf00a"
   if (kind === "app_exit") return "\uf2d8"
   if (kind === "cpu_spike" || kind === "mem_spike") return "\uf496"

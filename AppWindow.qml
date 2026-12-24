@@ -151,7 +151,8 @@ PanelWindow {
                           disabled: [], perms: {} })
   property string selMetric: "cpu"
   onSelMetricChanged: {
-    if (root.drillProcs !== null) root.drillProcs = root.topAt(root.drillTs, 20)
+    if (root.selMetric.indexOf("psi_") === 0) root.drillProcs = null
+    else if (root.drillProcs !== null) root.drillProcs = root.topAt(root.drillTs, 20)
   }
   property int chartWindow: 3600
 
@@ -273,7 +274,8 @@ PanelWindow {
       ? text.slice(0, root.maxOutputBytes) : (text || "")
   }
 
-  readonly property var metricUnits: ({ cpu: "%", mem: "%", gpu: "%", procs: "", disk: "KB/s", net: "KB/s" })
+  readonly property var metricUnits: ({ cpu: "%", mem: "%", gpu: "%", procs: "", disk: "KB/s", net: "KB/s",
+                                       psi_cpu: "%", psi_mem: "%", psi_io: "%" })
   readonly property var sortOptions: [
     { v: "cpu", label: "CPU" },
     { v: "gpu", label: "VRAM" },
@@ -372,7 +374,7 @@ PanelWindow {
 
   function computeChartEvents() {
     var alertsOn = root.alertPrefs.enabled !== false
-    var ev = root.sample.events || []
+    var ev = (root.sample.events || []).concat(root.sample.milestones || [])
     var out = []
     for (var i = 0; i < ev.length; i++) {
       if (!alertsOn) continue
@@ -422,7 +424,9 @@ PanelWindow {
   }
 
   function seriesFor(metric, windowSecs) {
-    var list = windowSecs <= 3600 ? root.sample.history_1h
+    var pressure = metric.indexOf("psi_") === 0
+    var list = pressure ? (root.sample.pressure_history || [])
+             : windowSecs <= 3600 ? root.sample.history_1h
              : windowSecs <= 21600 ? root.sample.history_6h
              : root.sample.history_1d
     var minTs = list.length ? list[list.length - 1].ts - windowSecs : 0
@@ -432,6 +436,10 @@ PanelWindow {
       if (minTs > 0 && h.ts < minTs) continue
       var v
       switch (metric) {
+        case "psi_cpu": case "psi_mem": case "psi_io":
+          v = h[metric.slice(4)]
+          if (typeof v !== "number" || !isFinite(v)) continue
+          break
         case "cpu": v = h.cpu; break
         case "mem": v = h.mem_pct; break
         case "gpu": v = h.gpu; break
@@ -487,13 +495,14 @@ PanelWindow {
 
   function hoverRows(snap) {
     var metric = root.selMetric
-    if (metric === "procs") return []
+    if (metric === "procs" || metric.indexOf("psi_") === 0) return []
     return root.rankSnapshot(snap, metric).slice(0, 20).map(function(p) {
       return { name: p.name, pctText: root.fmtRangeVal(metric, root.snapshotValue(p, metric)) }
     })
   }
 
   function topAt(ts, n, metric) {
+    if ((metric || root.selMetric).indexOf("psi_") === 0) return []
     var snap = root.nearestSnap(ts)
     if (!snap || !snap.procs) return []
     var map = {}
@@ -523,6 +532,9 @@ PanelWindow {
     if (m === "cpu") return "CPU"
     if (m === "mem") return "Memory"
     if (m === "gpu") return "GPU"
+    if (m === "psi_cpu") return "CPU pressure"
+    if (m === "psi_mem") return "Memory pressure"
+    if (m === "psi_io") return "I/O pressure"
     if (m === "procs") return "Processes"
     if (m === "disk") return "Disk"
     if (m === "net") return "Network"
@@ -532,6 +544,7 @@ PanelWindow {
   function fmtRangePeak(metric, v) {
     if (!isFinite(v) || v < 0) return "–"
     if (metric === "net" || metric === "disk") return Model.fmtRate(v)
+    if (metric.indexOf("psi_") === 0) return v.toFixed(2) + "%"
     if (metric === "procs") return Math.round(v) + ""
     return (v >= 100 ? Math.round(v) : v.toFixed(1)) + "%"
   }
@@ -544,7 +557,7 @@ PanelWindow {
   // pill metric (net/disk values are absent on older snapshots collected
   // before those fields existed; a snap full of zeroes means nothing to rank).
   function snapHasMetric(sp, metric) {
-    if (metric === "procs") return false
+    if (metric === "procs" || metric.indexOf("psi_") === 0) return false
     if (metric !== "net" && metric !== "disk") return true
     var procs = sp.procs || []
     for (var j = 0; j < procs.length; j++) {
@@ -1531,14 +1544,61 @@ PanelWindow {
             RangePill { seconds: 86400; active: root.chartWindow === 86400; onChosen: root.chartWindow = 86400 }
           }
 
+          Row {
+            id: pressureRow
+            visible: !root.compact
+            anchors.top: metricRow.bottom
+            anchors.topMargin: Style.space(4)
+            anchors.left: parent.left
+            spacing: Style.space(6)
+            Text {
+              anchors.verticalCenter: parent.verticalCenter
+              text: "Pressure · 10s"
+              color: root.dim2
+              font.family: root.contentFontFamily
+              font.pixelSize: Style.font.caption
+            }
+            Repeater {
+              model: ["cpu", "mem", "io"]
+              delegate: OMCPill {
+                required property string modelData
+                readonly property string key: "psi_" + modelData
+                readonly property var reading: (root.sample.psi || {})[modelData]
+                label: (modelData === "io" ? "I/O" : modelData === "mem" ? "Memory" : "CPU")
+                       + "  " + (typeof reading === "number" ? reading.toFixed(2) + "%" : "—")
+                active: root.selMetric === key
+                onChosen: {
+                  root.selMetric = key
+                  if (root.rangeSummary) root.rangeSummary = root.buildRangeSummary(root.rangeSummary.t1, root.rangeSummary.t2)
+                }
+              }
+            }
+          }
+          Text {
+            anchors.left: pressureRow.right
+            anchors.leftMargin: Style.space(16)
+            anchors.right: parent.right
+            anchors.verticalCenter: pressureRow.verticalCenter
+            visible: !root.compact && width > 0
+            horizontalAlignment: Text.AlignRight
+            elide: Text.ElideRight
+            font.family: root.contentFontFamily
+            font.pixelSize: Style.font.caption
+            color: root.dim2
+            text: typeof root.sample.collector_cpu_ms === "number"
+                  ? "Collector · ~" + root.sample.collector_cpu_ms + " ms CPU / " + root.sample.collector_wall_ms + " ms elapsed"
+                  : "Collector · —"
+          }
           Text {
             id: homeHint
             visible: !root.compact
-            anchors.top: metricRow.bottom
+            anchors.top: pressureRow.bottom
             anchors.topMargin: Style.space(6)
             anchors.left: parent.left
             anchors.right: parent.right
-            text: "drag a range to see what used it (popup, ranked by the selected pill) · wheel to zoom · drag when zoomed to pan · double-click reset · click a point for that moment's processes"
+            text: root.selMetric.indexOf("psi_") === 0
+                  ? root.rangeMetricLabel(root.selMetric) + " · time with at least one task waiting · 10s average sampled once a minute · system-wide only"
+                  : "drag a range to see what used it (popup, ranked by the selected pill) · wheel to zoom · drag when zoomed to pan · double-click reset · click a point for that moment's processes"
             color: root.dim2
             font.family: root.contentFontFamily
             font.pixelSize: Style.font.caption
@@ -1903,7 +1963,9 @@ PanelWindow {
                   wrapMode: Text.Wrap
                   visible: root.rangeSummary && root.rangeSummary.rows.length === 0
                   text: root.rangeSummary
-                      ? (root.rangeSummary.metric === "procs"
+                      ? (root.rangeSummary.metric.indexOf("psi_") === 0
+                          ? "System-wide pressure only. Waiting time cannot be assigned to individual apps."
+                          : root.rangeSummary.metric === "procs"
                           ? "Device total only. Snapshots include selected processes, not every running instance."
                           : root.rangeSummary.nsnap === 0
                           ? "No per-minute process samples cover this range (samples keep ~90 minutes). Zoomed/app-level listing starts applying as new minutes land."
@@ -3751,6 +3813,9 @@ PanelWindow {
     readonly property string kindLabel: {
       var k = event.kind || ""
       if (k === "app_launch" || k === "new_app") return "Launch"
+      if (k === "system_boot") return "Boot"
+      if (k === "system_resume") return "Resume"
+      if (k === "system_update") return "Update"
       if (k === "app_exit") return "Exit"
       if (k === "cpu_spike" || k === "mem_spike") return "Spike"
       if (k === "mic_access") return "Mic"
@@ -6261,6 +6326,7 @@ PanelWindow {
         if (!near) return
         tipTime.text = Qt.formatDateTime(new Date(near.ts * 1000), "HH:mm:ss") + ", " + Qt.formatDate(new Date(near.ts * 1000), "d MMM")
         tipValue.text = (root.selMetric === "disk" || root.selMetric === "net") ? Model.fmtRate(near.v)
+                        : root.selMetric.indexOf("psi_") === 0 ? root.fmtRangePeak(root.selMetric, near.v)
                         : Math.round(near.v) + hg.unit
         var sel = root.nearestSnap(near.ts)
         var rows = root.hoverRows(sel)

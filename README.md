@@ -35,6 +35,22 @@ From the app window you can stop, pause, resume or reprioritize an app, or
 block it from starting again. History is kept in
 `~/.local/share/omcontrol/history.db`.
 
+In **Activity**, select CPU, memory or I/O under **Pressure** to see how
+much time at least one task spent waiting for that resource. These are Linux
+PSI `some` 10-second averages, not utilization. The live reading updates on
+each poll; history keeps one snapshot per minute for 24 hours. An em dash
+means unavailable. Pressure is system-wide, not attributed to specific apps.
+
+The collector shows approximate CPU and elapsed milliseconds per poll,
+including completed helpers, not the cost of the whole shell. `omcontrol
+status --json` exposes `psi`, `collector_cpu_ms` and `collector_wall_ms`
+when a fresh sample is available.
+
+Boot, resume (at least a minute asleep) and completed package upgrades appear
+as read events without notifications. Upgrade tracking starts at the end of
+`/var/log/pacman.log` if readable. Only counts and versions of Omarchy,
+linux-omarchy, NVIDIA utilities, Hyprland and Quickshell are recorded.
+
 The plugin folder also has a command-line tool:
 
 ```bash
