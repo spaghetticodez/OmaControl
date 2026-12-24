@@ -144,7 +144,7 @@ PY
   else
     next_state="stale"
   fi
-  fails=$(python3 - "$DB.health.json" <<'PY'
+  fails=$(python3 -I - "$DB.health.json" <<'PY'
 import json, sys
 try:
     d = json.load(open(sys.argv[1]))
@@ -223,7 +223,7 @@ do_top() {
     from=$((now - range)); to=$now
   fi
   [ "$from" -le "$to" ] || { echo "error: --from ($from) is later than --to ($to)" >&2; exit 1; }
-  OMCONTROL_DB="$DB" OMCONTROL_SORT="$sort" OMCONTROL_FORMAT="$format" python3 - "$from" "$to" "$limit" "$SNIPS_DIR/backend" <<'PY'
+  OMCONTROL_DB="$DB" OMCONTROL_SORT="$sort" OMCONTROL_FORMAT="$format" python3 -I - "$from" "$to" "$limit" "$SNIPS_DIR/backend" <<'PY'
 import json, os, sqlite3, sys
 sys.path.insert(0, sys.argv[4])
 from proc_history import samples
@@ -318,7 +318,7 @@ do_history() {
   query="SELECT ts, round(v, 1) FROM
          (SELECT (ts/$bin)*$bin ts, $col AS v FROM metrics WHERE ts > $t0 AND ts <= $t1 GROUP BY ts/$bin ORDER BY ts);"
   if [ "$fmt" = "json" ] || [ "$fmt" = "csv" ]; then
-    FMT="$fmt" python3 - "$DB" "$t0" "$t1" "$bin" "$metric" "$col" <<'PY'
+    FMT="$fmt" python3 -I - "$DB" "$t0" "$t1" "$bin" "$metric" "$col" <<'PY'
 import json, os, sqlite3, sys
 db, t0, t1, bsize, metric, col = \
     sys.argv[1], int(sys.argv[2]), int(sys.argv[3]), int(sys.argv[4]), sys.argv[5], sys.argv[6]
@@ -399,7 +399,7 @@ do_rules() {
   if [ ! -f "$rules" ]; then
     echo 'No rules file yet.'; exit 0
   fi
-  python3 - "$rules" <<'PY'
+  python3 -I - "$rules" <<'PY'
 import json, sys
 data = json.load(open(sys.argv[1]))
 rules = data.get("rules", []) if isinstance(data, dict) else (data if isinstance(data, list) else [])
@@ -417,7 +417,7 @@ do_events() {
   case "$sub" in
     list)
       "$SNIPS_DIR/backend/events.sh" list --limit "$limit" \
-        | python3 -c 'import json,sys
+        | python3 -I -c 'import json,sys
 try:
  d=json.load(sys.stdin)
 except Exception:

@@ -760,7 +760,7 @@ if [ "$PROC_MIN" -gt "$_v" ]; then
     : >"$NETPROCS_FILE"
   fi
   PROC_JSON=$(
-    PROCS_RAW="$PROCS" OMC_NETPROCS="$NETPROCS_FILE" python3 - "$SELF_DIR" "$DB" "$NOW" "$PSI" <<'PY'
+    PROCS_RAW="$PROCS" OMC_NETPROCS="$NETPROCS_FILE" python3 -I - "$SELF_DIR" "$DB" "$NOW" "$PSI" <<'PY'
 import json, os, sqlite3, sys
 sys.path.insert(0, sys.argv[1])
 from proc_history import process_starts
@@ -899,7 +899,7 @@ if [ -s "$PROMOTE" ]; then
   # Classify each first-seen launch via the app-meta cache: verified apps are
   # plain launches, known-but-unverified are unsigned_launch, anything without
   # a resolved publisher is an unknown_app — the Security bucket / chart pins.
-  OMCONTROL_NOW="$NOW" python3 - "$DB" "$PROMOTE" <<'PY' |
+  OMCONTROL_NOW="$NOW" python3 -I - "$DB" "$PROMOTE" <<'PY' |
 \
 import os, sqlite3, sys
 db = sys.argv[1]

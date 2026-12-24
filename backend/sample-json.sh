@@ -134,7 +134,7 @@ fi
 
 # Disabled app names from rules.json.
 DISABLED=$(
-  python3 - "$RULES" <<'PY'
+  python3 -I - "$RULES" <<'PY'
 import json, sys
 try:
     d = json.load(open(sys.argv[1]))
@@ -162,7 +162,7 @@ export OMC_BACKEND="$SELF_DIR"
 # producer must never be able to retain unbounded output in the long-lived
 # shell. Real payloads are far smaller than the 256 KB ceiling.
 {
-  H1="$H1" H6="$H6" H1D="$H1D" CPU="$CPU" MEM="$MEM" GPU="$GPU" PROCS="$PROCS" DISK="$DISK" DISK_R="$DISK_R" DISK_W="$DISK_W" RX="$RX_KBS" TX="$TX_KBS" CTEMP="$CTEMP" GTEMP="$GTEMP" python3 - "$DB" <<'PY'
+  H1="$H1" H6="$H6" H1D="$H1D" CPU="$CPU" MEM="$MEM" GPU="$GPU" PROCS="$PROCS" DISK="$DISK" DISK_R="$DISK_R" DISK_W="$DISK_W" RX="$RX_KBS" TX="$TX_KBS" CTEMP="$CTEMP" GTEMP="$GTEMP" python3 -I - "$DB" <<'PY'
 import json, os, sqlite3, sys, time
 from collections import defaultdict
 

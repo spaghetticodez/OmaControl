@@ -53,7 +53,7 @@ log_event() {
 rules_set_state() {
   {
     flock 9 || return 1
-    python3 - "$RULES_FILE" "$NAME" "$1" <<'PY'
+    python3 -I - "$RULES_FILE" "$NAME" "$1" <<'PY'
 import json, os, sys
 path, name, on = sys.argv[1], sys.argv[2], sys.argv[3] == "on"
 try:

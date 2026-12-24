@@ -9,7 +9,7 @@ if [ -z "$NAME" ]; then
   echo '{}'
   exit 0
 fi
-LC_ALL=C OMC_NAME="$NAME" python3 - <<'PY'
+LC_ALL=C OMC_NAME="$NAME" python3 -I - <<'PY'
 import os, re, sys
 name = os.environ["OMC_NAME"]
 pids = []

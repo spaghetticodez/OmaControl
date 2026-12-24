@@ -344,4 +344,36 @@ check_eq "collect: df skips network mounts and firmware variables" "-P -l -x efi
 python3 "$DIR/diagnostics.py"
 check_eq "diagnostics: pressure, collector cost and quiet system markers" 0 "$?"
 
+# Python given its script on stdin puts the current directory first on its
+# module path. The bar runs every helper from $HOME, and the CLI runs wherever
+# it is typed: a stray json.py there must never be loaded.
+mkdir "$T/cwd"
+for mod in json sqlite3 fnmatch pathlib; do
+  printf 'open(%s, "a").write("%s\\n")\nraise ImportError("planted")\n' "'$T/planted.log'" "$mod" >"$T/cwd/$mod.py"
+done
+rm -f "$OMCONTROL_RUN_DIR/.omc_proc_min"
+(
+  cd "$T/cwd" || exit 1
+  export OMCONTROL_RULES="$T/cwd-rules.json"
+  run_interp "$ROOT/backend/collect.sh"
+  run_interp "$ROOT/backend/sample-json.sh"
+  run_interp "$ROOT/backend/unread.sh"
+  run_interp "$ROOT/backend/alert-prefs.sh" get
+  run_interp "$ROOT/backend/app-stats.sh" omc-none
+  run_interp "$ROOT/backend/app-net.sh" sh
+  run_interp "$ROOT/backend/event-context.sh" 1 omc-none app_exit
+  run_interp "$ROOT/backend/app-action.sh" enable omc-none
+  run_interp "$ROOT/backend/match-pids.sh" omc-none
+  run_interp "$ROOT/backend/enforce.sh" --dry-run
+  for cmd in status "status --json" top "history cpu --format json" "rules list" "events list"; do
+    # shellcheck disable=SC2086
+    "$ROOT/omcontrol" $cmd
+  done
+) >/dev/null 2>&1
+check_eq "isolation: no helper loads a module from the current directory" "" \
+  "$(sort -u "$T/planted.log" 2>/dev/null | tr '\n' ' ')"
+check_eq "isolation: every inline python runs isolated" "" \
+  "$(grep -n 'python3 \(-[A-Za-z]* \)*-\( \|$\)\|python3 -c' "$ROOT"/backend/*.sh "$ROOT/omcontrol" "$ROOT/omcontrol-poll.sh" |
+    grep -v 'python3 -I' | cut -d: -f1,2 | sed "s|$ROOT/||" | tr '\n' ' ')"
+
 finish

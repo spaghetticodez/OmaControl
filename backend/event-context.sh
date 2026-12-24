@@ -19,7 +19,7 @@ if [ -z "$TS" ] || [ ! -f "$DB" ]; then
   exit 0
 fi
 
-LC_ALL=C DB="$DB" TS="$TS" APP="$APP" KIND="$KIND" python3 - "$DB" <<'PY'
+LC_ALL=C DB="$DB" TS="$TS" APP="$APP" KIND="$KIND" python3 -I - "$DB" <<'PY'
 import json, os, sqlite3, sys
 
 db    = sys.argv[1]

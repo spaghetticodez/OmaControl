@@ -23,7 +23,7 @@ PREFS="${OMCONTROL_ALERT_PREFS:-$DATA_DIR/alert_prefs.json}"
 mkdir -p "$DATA_DIR"
 BACKEND="$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)"
 
-OMC_BACKEND="$BACKEND" python3 - "$PREFS" "$@" <<'PY'
+OMC_BACKEND="$BACKEND" python3 -I - "$PREFS" "$@" <<'PY'
 import fcntl, json, os, sys
 
 sys.path.insert(0, os.environ["OMC_BACKEND"])

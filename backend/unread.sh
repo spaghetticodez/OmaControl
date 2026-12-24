@@ -39,7 +39,7 @@ if [ -s "$CACHE" ]; then
 fi
 
 OUT=$(
-  OMC_BACKEND="$BACKEND" OMC_COUNTS="$Q" python3 - "$PREFS" <<'PY'
+  OMC_BACKEND="$BACKEND" OMC_COUNTS="$Q" python3 -I - "$PREFS" <<'PY'
 import json, os, sys
 sys.path.insert(0, os.environ["OMC_BACKEND"])
 from omc_prefs import DEVICE_TO_SENS, KIND_TO_SENS, alerts_enabled, normalize_mode

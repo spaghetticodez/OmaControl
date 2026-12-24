@@ -16,7 +16,7 @@ if [ -z "$NAME" ] || [ ! -f "$DB" ]; then
   exit 0
 fi
 
-LC_ALL=C NAME="$NAME" python3 - "$DB" "$SELF_DIR" <<'PY'
+LC_ALL=C NAME="$NAME" python3 -I - "$DB" "$SELF_DIR" <<'PY'
 import json, os, sqlite3, sys
 sys.path.insert(0, sys.argv[2])
 from proc_history import samples
