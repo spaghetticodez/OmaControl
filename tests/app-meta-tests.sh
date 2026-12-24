@@ -55,6 +55,42 @@ sys.exit(1 if bad else 0)
 PY
 check_eq "safe_command: program/script only, never arguments" "0" "$?"
 
+# --- trust follows the binary, not the name a process gives itself ---
+python3 - "$ROOT/backend/app-meta.py" <<'PY'
+import importlib.util, os, sys
+spec = importlib.util.spec_from_file_location("app_meta", sys.argv[1])
+m = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(m)
+assert m.is_kthread(2) and not m.is_kthread(os.getpid()) and not m.is_kthread(0)
+world = {}
+m.sh = lambda args, timeout=12: world["exe"] if args[0] == "readlink" else \
+    "/usr/bin/" + args[-1] if args[0] == "which" else ""
+m.is_kthread = lambda pid: world["kthread"]
+m.owner_uid = lambda pid: world["uid"]
+m.cmdline_of = lambda pid: []
+def trust(name, exe, kthread=False, uid=1000):
+    world.update(exe=exe, kthread=kthread, uid=uid)
+    r = m.resolve(name, 4242)
+    return r[2], r[4]
+cases = [
+    (("quickshell", "/usr/bin/quickshell"), ("Omarchy core", 1)),
+    (("quickshell", "/usr/bin/quickshell (deleted)"), ("Omarchy core", 1)),   # replaced by an upgrade
+    (("quickshell", "/home/u/.cache/quickshell"), ("Unknown", 0)),
+    (("quickshell", "/usr/../home/u/quickshell"), ("Unknown", 0)),
+    (("sshd", "", False, 0), ("Omarchy core", 1)),                             # root's, unreadable to us
+    (("sshd", "", False, 1001), ("Unknown", 0)),                               # another user's look-alike
+    (("sshd", "", False, None), ("Unknown", 0)),                               # gone before we could look
+    (("kworker/0:1", "", True, 0), ("Linux kernel", 1)),
+    (("kworker/0:1", "/tmp/kworker", False), ("Unknown", 0)),
+    (("kworker/0:1", "", False, 1001), ("Unknown", 0)),
+]
+bad = [(a, want, trust(*a)) for a, want in cases if trust(*a) != want]
+for a, want, got in bad:
+    print("  # resolve%r -> %r, want %r" % (a, got, want))
+sys.exit(1 if bad else 0)
+PY
+check_eq "trust: core and kernel badges need a system binary or a real kernel thread" "0" "$?"
+
 # --- end to end: an unpackaged process with a secret on its command line ---
 cp "$(command -v sh)" "$T/omc-secret-tool"
 "$T/omc-secret-tool" -c 'sleep 30; :' omc --password=SECRET_TOKEN_42 2>/dev/null &

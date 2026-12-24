@@ -12,7 +12,7 @@ fi
 
 # Try to find the package that owns this binary
 PKG=""
-BIN_PATH=$(which "$NAME" 2>/dev/null)
+BIN_PATH=$(which -- "$NAME" 2>/dev/null)
 if [ -n "$BIN_PATH" ]; then
   PKG=$(pacman -Qo "$BIN_PATH" 2>/dev/null | awk '{print $5, $6}')
 fi

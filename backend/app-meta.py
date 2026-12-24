@@ -175,15 +175,45 @@ def purge_legacy_cmdlines(con):
         except sqlite3.Error:
             pass
 
+SYSTEM_DIRS = ("/usr/bin/", "/usr/lib/", "/usr/lib64/", "/usr/libexec/", "/usr/sbin/")
+
+
+def is_kthread(pid):
+    """True for a real kernel thread: PF_KTHREAD in the flags field of stat."""
+    try:
+        with open(f"/proc/{pid}/stat", "rb") as f:
+            return bool(int(f.read().rsplit(b")", 1)[1].split()[6]) & 0x00200000)
+    except (OSError, ValueError, IndexError):
+        return False
+
+
+def owner_uid(pid):
+    try:
+        return os.stat(f"/proc/{pid}").st_uid
+    except OSError:
+        return None
+
+
+def system_binary(exe, pid):
+    """A process can call itself anything; only its binary says what it is.
+    Ours: the binary must sit in a root-owned system directory. Someone
+    else's (exe unreadable): it must belong to root or a system account."""
+    if exe:
+        return os.path.normpath(exe).startswith(SYSTEM_DIRS)
+    uid = owner_uid(pid)
+    return uid is not None and uid < 1000
+
+
 def resolve(name, pid):
     """Return (exe, pkg, publisher, desc, verified, source)."""
     exe = sh(["readlink", f"/proc/{pid}/exe"])
+    system = system_binary(exe, pid)
     if not exe:
-        exe = sh(["which", name])
-    if name in CORE:
+        exe = sh(["which", "--", name])
+    if name in CORE and system:
         return (exe, "", "Omarchy core", CORE_DESC.get(name, "Core system component"), 1, "system")
     # Kernel threads have no userspace binary — classify by name.
-    for pat, d in KTHREADS:
+    for pat, d in KTHREADS if is_kthread(pid) else ():
         m = re.match(pat, name)
         if m:
             if d == "kworker":
