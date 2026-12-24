@@ -10,6 +10,13 @@ TS="${1:-0}"
 DATA_DIR="${OMCONTROL_DATA_DIR:-$HOME/.local/share/omcontrol}"
 DB="${OMCONTROL_DB:-$DATA_DIR/history.db}"
 
+# TS goes into shell arithmetic and SQL: digits only.
+case "$TS" in
+  '' | *[!0-9]*)
+    echo "[]"
+    exit 0
+    ;;
+esac
 if [ ! -f "$DB" ]; then
   echo "[]"
   exit 0

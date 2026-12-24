@@ -55,8 +55,8 @@ parse_range() {
     6h) echo 21600 ;;
     24h) echo 86400 ;;
     2d) echo 172800 ;;
-    *[0-9]) echo "$v" ;;
-    *) echo 3600 ;;
+    '' | *[!0-9]*) echo 3600 ;;
+    *) echo "$v" ;;
   esac
 }
 

@@ -344,6 +344,21 @@ check_eq "collect: df skips network mounts and firmware variables" "-P -l -x efi
 python3 "$DIR/diagnostics.py"
 check_eq "diagnostics: pressure, collector cost and quiet system markers" 0 "$?"
 
+# Arguments reach shell arithmetic and SQL: anything but digits is refused.
+# (bash evaluates x[$(command)] inside $(( )).)
+HOSTILE="x[\$(touch $T/arith.ran)]1"
+check_eq "arguments: procs-at answers a hostile timestamp with nothing" "[]" \
+  "$(run_interp "$ROOT/backend/procs-at.sh" "$HOSTILE" 2>/dev/null)"
+check_eq "arguments: procs-at answers a quoted SQL fragment with nothing" "[]" \
+  "$(run_interp "$ROOT/backend/procs-at.sh" "1 OR 1=1" 2>/dev/null)"
+"$ROOT/omcontrol" procs-at "$HOSTILE" >/dev/null 2>&1
+"$ROOT/omcontrol" top --history "$HOSTILE" >/dev/null 2>&1
+"$ROOT/omcontrol" history --seconds "$HOSTILE" >/dev/null 2>&1
+check_run "arguments: no hostile argument was evaluated" test ! -e "$T/arith.ran"
+q "$OMCONTROL_DB" "INSERT OR REPLACE INTO proc_history VALUES (5000, '[{\"pid\":1}]');"
+check_eq "arguments: procs-at still finds the nearest snapshot" '[{"pid":1}]' \
+  "$(run_interp "$ROOT/backend/procs-at.sh" 5100)"
+
 # Python given its script on stdin puts the current directory first on its
 # module path. The bar runs every helper from $HOME, and the CLI runs wherever
 # it is typed: a stray json.py there must never be loaded.
