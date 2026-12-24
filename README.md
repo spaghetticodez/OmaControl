@@ -9,7 +9,7 @@ your camera, microphone or location.
 This is a fork of [Davedes83/OmaControl](https://github.com/Davedes83/OmaControl)
 with performance, privacy and accuracy fixes (see below).
 
-**Tested on Omarchy 4.6.2** (2026-12-24). This fork keeps the OmaControl
+**Tested on Omarchy 4.6.3** (2026-12-24). This fork keeps the OmaControl
 name and plugin ID and selectively backports fixes from upstream.
 
 ## Install
