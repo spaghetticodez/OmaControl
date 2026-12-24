@@ -54,6 +54,45 @@ function finishDetail(proc) {
   return accept
 }
 
+// ---- resident collector supervision (ResidentCollector.qml)
+// One decision per poll. Whenever the worker cannot take the poll the caller
+// starts collect.sh as before, so a dead or disabled worker costs nothing.
+
+function residentPoll(st, now) {
+  if (!st.wanted) return st.running ? "stop" : "oneshot"
+  if (!st.running) return now >= st.retryAt ? "start" : "oneshot"
+  return st.busy ? "wait" : "tick"
+}
+
+// A reply arrived. true: five polls in a row brought no sample, so stop the
+// worker and let the one-shot collector try (it backs off like any failure).
+function residentReplied(st, sample) {
+  st.busy = false
+  if (sample) {
+    st.failures = 0
+    st.empty = 0
+    return false
+  }
+  st.empty += 1
+  return st.empty >= 5
+}
+
+// Exit 3 means its code changed on disk: start a fresh one on the next poll.
+// Any other unrequested exit backs off 5 s, 10 s, ... up to 5 minutes.
+function residentExited(st, code, now) {
+  st.busy = false
+  st.stalled = false
+  st.empty = 0
+  if (st.stopping) {
+    st.stopping = false
+  } else if (code === 3) {
+    st.retryAt = now
+  } else {
+    st.failures += 1
+    st.retryAt = now + Math.min(300000, 5000 * Math.pow(2, st.failures - 1))
+  }
+}
+
 // ---- formatting
 
 function fmtPct(v) {

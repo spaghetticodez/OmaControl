@@ -1,7 +1,7 @@
 """Resident collector worker against private fixtures. Never the live data,
 run dir, desktop session or a real GPU driver.
 
-usage: resident.py parity|faults|gpu   (OMCONTROL_DATA_DIR = an empty temp dir)
+usage: resident.py parity|faults|gpu|shell   (OMCONTROL_DATA_DIR = an empty temp dir)
 """
 import contextlib
 import fcntl
@@ -311,5 +311,29 @@ def gpu():
     print('NVML line format, unsupported and failing queries, fallback to nvidia-smi and paused retry')
 
 
+def shell():
+    """The real QML supervisor and a real worker in an offscreen Quickshell
+    with its own runtime, config, cache and data directories."""
+    private = {k: str(HOME / 'xdg') for k in ('XDG_RUNTIME_DIR', 'XDG_CONFIG_HOME', 'XDG_CACHE_HOME',
+                                              'XDG_STATE_HOME', 'XDG_DATA_HOME')}
+    (HOME / 'xdg').mkdir(mode=0o700)
+    (HOME / 'qml').mkdir()
+    backend = copy('backend')  # the harness replaces one of its files
+    for source in ('ResidentCollector.qml', 'Model.js', 'tests/ResidentHarness.qml'):
+        shutil.copy(ROOT / source, HOME / 'qml')
+    run = sp.run(['qs', '--path', HOME / 'qml/ResidentHarness.qml', '--no-color'], timeout=90,
+                 env=dict(ENV, **private, OMC_TEST_BACKEND=str(backend), QT_QPA_PLATFORM='offscreen',
+                          QT_QPA_PLATFORMTHEME='', QT_STYLE_OVERRIDE='Fusion'),
+                 stdin=sp.DEVNULL, stdout=sp.PIPE, stderr=sp.STDOUT, text=True)
+    verdict = [line.split('RESIDENT_TEST ', 1)[1] for line in run.stdout.splitlines() if 'RESIDENT_TEST ' in line]
+    assert verdict == ['PASS'], verdict or run.stdout[-2000:]
+    assert sp.run(['pgrep', '-f', str(backend / 'resident.py')], stdout=sp.DEVNULL).returncode == 1, \
+        'a worker outlived its shell'
+    with open(HOME / '.omc_collect.lock', 'a') as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)  # the harness's lock holder may outlive it briefly
+    verify(stock(), 'oneshot')
+    print('supervisor: start, single in-flight poll, backoff, restart, update, empty replies, stall, stop; worker gone with the shell')
+
+
 if __name__ == '__main__':
-    {'parity': parity, 'faults': faults, 'gpu': gpu}[sys.argv[1]]()
+    {'parity': parity, 'faults': faults, 'gpu': gpu, 'shell': shell}[sys.argv[1]]()

@@ -1587,6 +1587,7 @@ PanelWindow {
             color: root.dim2
             text: typeof root.sample.collector_cpu_ms === "number"
                   ? "Collector · ~" + root.sample.collector_cpu_ms + " ms CPU / " + root.sample.collector_wall_ms + " ms elapsed"
+                    + (root.sample.collector_engine === "resident" ? " · resident" : "")
                   : "Collector · —"
           }
           Text {

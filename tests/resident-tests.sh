@@ -24,4 +24,11 @@ check_run "resident: same sample as the one-shot collector, closed request set" 
 check_run "resident: contention, failed writes, updates and deadlines end in a clean fallback" stage faults
 check_run "resident: NVML fast line, nvidia-smi fallback and paused retry" stage gpu
 
+# The QML half needs a Quickshell runtime, which CI does not have.
+if command -v qs >/dev/null 2>&1; then
+  check_run "resident: QML supervisor with a real worker, offscreen" stage shell
+else
+  echo "# skipped: no Quickshell here (QML supervisor not exercised)"
+fi
+
 finish

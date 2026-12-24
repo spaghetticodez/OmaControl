@@ -123,5 +123,12 @@ printf '{"mode":"bogus"}' | python3 "$PREFS" merge "$P" >/dev/null 2>&1
 check_eq "merge: invalid patch rejected" 2 "$?"
 python3 -c 'import json,sys; assert json.load(open(sys.argv[1])) == dict(mode="name",showBuyButton=False,extra=42,barShowBell=False)' "$P"
 check_eq "merge: no stale full-document replacement" 0 "$?"
+# The collector engine switch: a strict boolean, kept by unrelated edits.
+printf '{"residentCollector":"yes"}' | python3 "$PREFS" merge "$P" >/dev/null 2>&1
+check_eq "engine: non-boolean switch rejected" 2 "$?"
+printf '{"residentCollector":true}' | python3 "$PREFS" merge "$P" >/dev/null
+run_interp "$ROOT/backend/bar-prefs.sh" set-show-bell on >/dev/null
+python3 -c 'import json,sys; d = json.load(open(sys.argv[1])); assert d["residentCollector"] is True and d["barShowBell"] is True, d' "$P"
+check_eq "engine: switch survives another setter" 0 "$?"
 
 finish

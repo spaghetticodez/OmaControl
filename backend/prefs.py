@@ -98,7 +98,7 @@ def schema_ok(d):
                 return False
     if "mode" in d and d["mode"] not in ("name", "none"):
         return False
-    for k in ("barShowBell", "showBuyButton", "perProcNet"):
+    for k in ("barShowBell", "showBuyButton", "perProcNet", "residentCollector"):
         if k in d and not isinstance(d[k], (bool, int)):
             return False
     return True

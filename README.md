@@ -43,8 +43,8 @@ means unavailable. Pressure is system-wide, not attributed to specific apps.
 
 The collector shows approximate CPU and elapsed milliseconds per poll,
 including completed helpers, not the cost of the whole shell. `omcontrol
-status --json` exposes `psi`, `collector_cpu_ms` and `collector_wall_ms`
-when a fresh sample is available.
+status --json` exposes `psi`, `collector_cpu_ms`, `collector_wall_ms` and
+`collector_engine` when a fresh sample is available.
 
 Boot, resume (at least a minute asleep) and completed package upgrades appear
 as read events without notifications. Upgrade tracking starts at the end of
@@ -57,6 +57,30 @@ The plugin folder also has a command-line tool:
 ~/.config/omarchy/plugins/davedes.omcontrol/omcontrol status
 ~/.config/omarchy/plugins/davedes.omcontrol/omcontrol --help
 ```
+
+### Keep the sampler loaded between polls (optional, off by default)
+
+Every poll normally starts the collector, Python and `nvidia-smi` from
+scratch. The resident engine keeps the process sampler and one NVML handle
+loaded in a helper process instead. On the development machine (Ryzen 9
+7950X, NVIDIA) that cut collector CPU by about 28% per poll for about 43 MiB
+of memory. The same collector still writes history, events and alerts.
+
+```bash
+printf '{"residentCollector":true}' |
+  python3 ~/.config/omarchy/plugins/davedes.omcontrol/backend/prefs.py merge
+```
+
+The bar picks the change up within 30 seconds; `false` switches back the
+same way. While it is active, **Activity** shows `· resident` after the
+collector cost and `omcontrol status --json` reports
+`"collector_engine": "resident"`.
+
+The helper has no socket and takes no commands; it ends with the shell. If
+it exits, stalls or returns nothing five times in a row, the bar goes back
+to the normal collector and tries the helper again later (5 seconds, then
+doubling up to 5 minutes). With NVML the GPU temperature is in whole
+degrees. The optional systemd sampler below always uses the normal collector.
 
 ### Record history while the shell is closed (optional)
 

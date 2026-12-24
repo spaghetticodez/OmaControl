@@ -89,7 +89,19 @@ BarWidget {
   }
 
   function refresh() {
-    collectProc.running = true
+    if (resident.poll()) return
+    if (!collectProc.running) collectProc.running = true
+  }
+
+  function onCollect(text) {
+    var data = Model.parseCollect(text)
+    if (data) {
+      root.lastData = data
+      root.lastError = ""
+      root.setPrivacyAlert()
+    } else {
+      root.lastError = "parse error"
+    }
   }
 
   function open() {
@@ -271,17 +283,18 @@ BarWidget {
               Qt.resolvedUrl("backend/collect.sh").toString().replace("file://", "")]
     stdout: StdioCollector {
       waitForEnd: true
-      onStreamFinished: {
-        var data = Model.parseCollect(root.capText(text))
-        if (data) {
-          root.lastData = data
-          root.lastError = ""
-          root.setPrivacyAlert()
-        } else {
-          root.lastError = "parse error"
-        }
-      }
+      onStreamFinished: root.onCollect(root.capText(text))
     }
+  }
+
+  // Opt-in engine; every poll it does not take goes to collectProc above.
+  property bool residentCollector: false
+  ResidentCollector {
+    id: resident
+    wanted: root.residentCollector
+    environment: root.trustedEnv
+    script: Qt.resolvedUrl("backend/resident.py").toString().replace("file://", "")
+    onSampled: function(text) { root.onCollect(root.capText(text)) }
   }
 
   Process {
@@ -342,6 +355,8 @@ BarWidget {
     if (!parsed) return
     if (parsed.barShowBell !== undefined) root.barShowBell = parsed.barShowBell === true
     if (parsed.showBuyButton !== undefined) root.barShowBuyButton = parsed.showBuyButton !== false
+    // Only the file sets this; the Settings tab's own copy does not carry it.
+    if (parsed.residentCollector !== undefined) root.residentCollector = parsed.residentCollector === true
     if (Array.isArray(parsed)) {
       root.barStats = parsed
     } else {
@@ -448,7 +463,7 @@ BarWidget {
     triggeredOnStart: true
     onTriggered: {
       root.recomputePoll()
-      if (!collectProc.running) root.refresh()
+      root.refresh()
       if (!privacyProc.running) privacyProc.running = true
       if (!autoEnforceProc.running && !enforceProc.running) autoEnforceProc.running = true
       if (root.barShowBell && !unreadProc.running) unreadProc.running = true

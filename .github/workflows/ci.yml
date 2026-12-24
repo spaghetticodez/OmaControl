@@ -82,7 +82,7 @@ jobs:
         run: python3 -m json.tool manifest.json >/dev/null
 
       - name: QML/JS bracket balance
-        run: python3 tests/check-brackets.py BarWidget.qml AppWindow.qml Model.js
+        run: python3 tests/check-brackets.py BarWidget.qml AppWindow.qml Model.js ResidentCollector.qml
 
       # Informational only: qmllint needs the Quickshell module tree that the
       # CI image lacks, so module-resolution warnings are expected. The

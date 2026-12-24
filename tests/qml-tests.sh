@@ -181,6 +181,57 @@ root.alertPrefs.enabled = false; assert.equal(root.computeChartEvents().length,0
 assert.match(src, /root\.hoverRows\(sel\)/);
 JS
   check_eq "charts: hover, click and range use the selected metric, never CPU as a process count" 0 "$?"
+  node - "$widget" "$DIR/../Model.js" "$DIR/../ResidentCollector.qml" <<'JS'
+const fs = require('fs'), vm = require('vm'), assert = require('assert').strict;
+const Model = {};
+vm.runInNewContext(fs.readFileSync(process.argv[3], 'utf8').replace(/^\.pragma library/m, ''), Model);
+const st = {wanted:false, running:false, busy:false, stalled:false, stopping:false, failures:0, retryAt:0, empty:0};
+assert.equal(Model.residentPoll(st, 1000), 'oneshot');
+st.running = true;
+assert.equal(Model.residentPoll(st, 1000), 'stop');
+Object.assign(st, {wanted:true, running:false, retryAt:2000});
+assert.equal(Model.residentPoll(st, 1999), 'oneshot');
+assert.equal(Model.residentPoll(st, 2000), 'start');
+st.running = true;
+assert.equal(Model.residentPoll(st, 0), 'tick');
+st.busy = true;
+assert.equal(Model.residentPoll(st, 0), 'wait');
+st.failures = 2;
+for (const [sample, restart] of [[false,false],[false,false],[false,false],[false,false],[true,false],
+                                 [false,false],[false,false],[false,false],[false,false],[false,true]]) {
+  st.busy = true;
+  assert.equal(Model.residentReplied(st, sample), restart);
+  assert.equal(st.busy, false);
+  if (sample) assert.equal(st.failures, 0);
+}
+const waits = [];
+for (let i = 0; i < 9; i++) {
+  Object.assign(st, {busy:true, stalled:true});
+  Model.residentExited(st, i % 2 ? 4 : -1, 1000);
+  assert.equal(st.busy || st.stalled || st.empty > 0, false);
+  waits.push(st.retryAt - 1000);
+}
+assert.deepEqual(waits, [5000, 10000, 20000, 40000, 80000, 160000, 300000, 300000, 300000]);
+Model.residentExited(st, 3, 7000);
+assert.deepEqual([st.failures, st.retryAt], [9, 7000]);
+st.stopping = true;
+Model.residentExited(st, -1, 9000);
+assert.deepEqual([st.failures, st.retryAt, st.stopping], [9, 7000, false]);
+
+const src = fs.readFileSync(process.argv[2], 'utf8');
+const collectProc = {running:false}, resident = {answer:true, poll() { return this.answer }};
+const refresh = vm.runInNewContext('(' + src.match(/^  function refresh\([^]*?\n  }/m)[0] + ')', {collectProc, resident});
+refresh();
+assert.equal(collectProc.running, false);
+resident.answer = false;
+refresh();
+assert.equal(collectProc.running, true);
+assert.match(src, /property bool residentCollector: false\s+ResidentCollector \{[^}]*wanted: root\.residentCollector\s+environment: root\.trustedEnv/);
+assert.match(src, /onTriggered: \{\s+root\.recomputePoll\(\)\s+root\.refresh\(\)/);
+const worker = fs.readFileSync(process.argv[4], 'utf8');
+assert.match(worker, /clearEnvironment: true\s+environment: res\.environment\s+stdinEnabled: true\s+command: \["\/usr\/bin\/python3", "-I", res\.script\]/);
+JS
+  check_eq "resident: one decision per poll, fallback after empty replies, capped backoff, off by default" 0 "$?"
   check_run "labels: total CPU capacity, VRAM share for processes, GPU load for device" \
     awk '/100% means one core|100% = one core|PEAK GPU/ { bad = 1 }
          /100% means all/ { cpu++ }
