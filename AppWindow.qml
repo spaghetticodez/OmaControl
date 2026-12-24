@@ -1553,6 +1553,7 @@ PanelWindow {
             }
           }
           Text {
+            textFormat: Text.PlainText
             id: drivesLine
             readonly property var drives: Model.driveSummary(root.sample.drives)
             anchors.right: parent.right
@@ -1564,6 +1565,7 @@ PanelWindow {
             text: drives.text
           }
           Text {
+            textFormat: Text.PlainText
             anchors.left: pressureRow.right
             anchors.leftMargin: Style.space(16)
             anchors.right: drivesLine.visible ? drivesLine.left : parent.right
@@ -1581,6 +1583,7 @@ PanelWindow {
                   : "Collector · —"
           }
           Text {
+            textFormat: Text.PlainText
             id: homeHint
             visible: !root.compact
             anchors.top: pressureRow.bottom
@@ -1729,6 +1732,7 @@ PanelWindow {
             }
 
             Text {
+              textFormat: Text.PlainText
               id: paneTitle
               anchors.bottom: procHeader.top
               anchors.bottomMargin: Style.space(6)
@@ -1840,6 +1844,7 @@ PanelWindow {
                   spacing: Style.space(8)
 
                   Text {
+                    textFormat: Text.PlainText
                     width: parent.width - Style.space(24)
                     text: (root.rangeSummary ? root.rangeSummary.mlabel : "") + " in dragged range"
                     color: root.fg
@@ -1863,6 +1868,7 @@ PanelWindow {
                 }
 
                 Text {
+                  textFormat: Text.PlainText
                   width: parent.width
                   text: root.rangeSummary
                       ? root.fmtTime(root.rangeSummary.t1) + " – " + root.fmtTime(root.rangeSummary.t2)
@@ -1874,6 +1880,7 @@ PanelWindow {
                 }
 
                 Text {
+                  textFormat: Text.PlainText
                   width: parent.width
                   visible: root.rangeSummary
                            && (root.rangeSummary.metric === "net" || root.rangeSummary.metric === "disk")
@@ -1889,6 +1896,7 @@ PanelWindow {
                 }
 
                 Text {
+                  textFormat: Text.PlainText
                   width: parent.width
                   visible: root.rangeSummary && root.rangeSummary.devPeak !== null
                   text: root.rangeSummary
@@ -1934,6 +1942,7 @@ PanelWindow {
                     }
 
                     Text {
+                      textFormat: Text.PlainText
                       width: Style.space(104)
                       anchors.verticalCenter: parent.verticalCenter
                       horizontalAlignment: Text.AlignRight
@@ -1950,6 +1959,7 @@ PanelWindow {
                 }
 
                 Text {
+                  textFormat: Text.PlainText
                   width: parent.width
                   wrapMode: Text.Wrap
                   visible: root.rangeSummary && root.rangeSummary.rows.length === 0
@@ -2039,6 +2049,7 @@ PanelWindow {
           }
 
           Text {
+            textFormat: Text.PlainText
             id: appsTitle
             anchors.top: parent.top
             anchors.topMargin: Style.space(38)
@@ -2514,6 +2525,7 @@ PanelWindow {
                   anchors.verticalCenter: parent.verticalCenter
                 }
                 Text {
+                  textFormat: Text.PlainText
                   text: "\uf0c8  " + root.barPrefPreview()
                   color: root.accent
                   font.family: root.contentFontFamily
@@ -2547,6 +2559,7 @@ PanelWindow {
                     anchors.margins: Style.space(6)
                     spacing: Style.space(8)
                     Text {
+                      textFormat: Text.PlainText
                       text: root.isBarPref(modelData.id) ? "\uf14a" : "\uf0c8"
                       color: root.isBarPref(modelData.id) ? root.accent : root.dim1
                       font.family: root.contentFontFamily
@@ -2554,6 +2567,7 @@ PanelWindow {
                       anchors.verticalCenter: parent.verticalCenter
                     }
                     Text {
+                      textFormat: Text.PlainText
                       text: modelData.label
                       color: root.dim1
                       font.family: root.contentFontFamily
@@ -2632,6 +2646,7 @@ PanelWindow {
                   border.color: root.barPrefs.barShowBell !== false ? root.accent : root.dim1
                   color: (bellHover.containsMouse || root.barPrefs.barShowBell !== false) ? root.accentSoft : "transparent"
                   Text {
+                    textFormat: Text.PlainText
                     anchors.centerIn: parent
                     text: root.barPrefs.barShowBell !== false ? "ON" : "OFF"
                     color: root.barPrefs.barShowBell !== false ? root.accent : root.dim1
@@ -2681,6 +2696,7 @@ PanelWindow {
                   border.color: root.perProcNet ? root.accent : root.dim1
                   color: (netHover.containsMouse || root.perProcNet) ? root.accentSoft : "transparent"
                   Text {
+                    textFormat: Text.PlainText
                     anchors.centerIn: parent
                     text: root.perProcNet ? "ON" : "OFF"
                     color: root.perProcNet ? root.accent : root.dim1
@@ -2744,6 +2760,7 @@ PanelWindow {
                 border.color: spp.active ? root.accent : root.dim1
                 color: (sensPillArea.containsMouse || spp.active) ? root.accentSoft : "transparent"
                 Text {
+                  textFormat: Text.PlainText
                   id: sensPillText
                   anchors.centerIn: parent
                   text: spp.label
@@ -2777,6 +2794,7 @@ PanelWindow {
                   radius: Style.space(12)
                   color: Qt.rgba(root.dim2.r, root.dim2.g, root.dim2.b, 0.07)
                   Text {
+                    textFormat: Text.PlainText
                     id: chipText
                     anchors.centerIn: parent
                     text: modelData + " " + String(root.alertThresholds[modelData] != null
@@ -2894,6 +2912,7 @@ PanelWindow {
                   border.color: root.barPrefs.showBuyButton !== false ? root.accent : root.dim1
                   color: (buyCoffeeHover.containsMouse || root.barPrefs.showBuyButton !== false) ? root.accentSoft : "transparent"
                   Text {
+                    textFormat: Text.PlainText
                     anchors.centerIn: parent
                     text: root.barPrefs.showBuyButton !== false ? "ON" : "OFF"
                     color: root.barPrefs.showBuyButton !== false ? root.accent : root.dim1
@@ -3040,6 +3059,7 @@ PanelWindow {
         ? Border.flat(pill.pillColor, 1)
         : Border.none()
     Text {
+      textFormat: Text.PlainText
       id: pillLabel
       visible: pill.value === ""
       anchors.centerIn: parent
@@ -3053,6 +3073,7 @@ PanelWindow {
       anchors.centerIn: parent
       spacing: 1
       Text {
+        textFormat: Text.PlainText
         anchors.horizontalCenter: parent.horizontalCenter
         text: pill.label
         color: pill.active ? root.onColor(pill.pillColor) : (pill.hovered ? root.fg : root.dim1)
@@ -3060,6 +3081,7 @@ PanelWindow {
         font.pixelSize: Style.font.caption
       }
       Text {
+        textFormat: Text.PlainText
         id: pillValue
         anchors.horizontalCenter: parent.horizontalCenter
         text: pill.value
@@ -3123,6 +3145,7 @@ PanelWindow {
           ? Border.flat(root.accent, Style.selectedBorderWidth > 0 ? 1 : Style.hoverBorderWidth)
           : Border.flat(Qt.rgba(root.dim1.r, root.dim1.g, root.dim1.b, sm.hot ? 0.6 : 0.4), 1)
       Text {
+        textFormat: Text.PlainText
         anchors.left: parent.left
         anchors.leftMargin: Style.space(10)
         anchors.right: parent.right
@@ -3181,6 +3204,7 @@ PanelWindow {
                     ? Qt.rgba(root.dim2.r, root.dim2.g, root.dim2.b, 0.12)
                     : "transparent")
             Text {
+              textFormat: Text.PlainText
               anchors.left: parent.left
               anchors.leftMargin: Style.space(8)
               anchors.verticalCenter: parent.verticalCenter
@@ -3244,6 +3268,7 @@ PanelWindow {
       }
 
       Text {
+        textFormat: Text.PlainText
         id: ntIcon
         anchors.horizontalCenter: parent.horizontalCenter
         // Icon-only: centre in the pill. Labelled: sit at the top above the
@@ -3269,6 +3294,7 @@ PanelWindow {
         anchors.top: ntIcon.top
         anchors.topMargin: -Style.space(2)
         Text {
+          textFormat: Text.PlainText
           anchors.centerIn: parent
           text: nt.badge
           color: root.onColor(root.urgent)
@@ -3279,6 +3305,7 @@ PanelWindow {
       }
 
       Text {
+        textFormat: Text.PlainText
         id: ntLabel
         anchors.horizontalCenter: parent.horizontalCenter
         anchors.bottom: parent.bottom
@@ -3322,6 +3349,7 @@ PanelWindow {
           : Border.flat(Qt.rgba(root.dim1.r, root.dim1.g, root.dim1.b, chip.hovered ? 0.45 : 0.25), 1)
     }
     Text {
+      textFormat: Text.PlainText
       id: chipText
       anchors.centerIn: parent
       text: chip.label
@@ -3536,6 +3564,7 @@ PanelWindow {
             border.width: 1
             border.color: Qt.rgba(root.urgent.r, root.urgent.g, root.urgent.b, 0.4)
             Text {
+              textFormat: Text.PlainText
               anchors.centerIn: parent
               text: modelData === "camera" ? "\uf030  Cam" : (modelData === "mic" ? "\uf130  Mic" : ("\uf124 " + modelData))
               color: root.urgent
@@ -3548,6 +3577,7 @@ PanelWindow {
       }
 
       Text {
+        textFormat: Text.PlainText
         id: arPid
         anchors.right: parent.right
         anchors.rightMargin: root.colRight("pid")
@@ -3575,6 +3605,7 @@ PanelWindow {
         data: ar.app.spark || []
       }
       Text {
+        textFormat: Text.PlainText
         id: arNet
         anchors.right: parent.right
         anchors.rightMargin: root.colRight("net")
@@ -3587,6 +3618,7 @@ PanelWindow {
         font.pixelSize: Style.font.caption
       }
       Text {
+        textFormat: Text.PlainText
         id: arDisk
         anchors.right: parent.right
         anchors.rightMargin: root.colRight("disk")
@@ -3599,6 +3631,7 @@ PanelWindow {
         font.pixelSize: Style.font.caption
       }
       Text {
+        textFormat: Text.PlainText
         id: arGpu
         anchors.right: parent.right
         anchors.rightMargin: root.colRight("gpu")
@@ -3611,6 +3644,7 @@ PanelWindow {
         font.pixelSize: Style.font.caption
       }
       Text {
+        textFormat: Text.PlainText
         id: arMem
         anchors.right: parent.right
         anchors.rightMargin: root.colRight("mem")
@@ -3633,6 +3667,7 @@ PanelWindow {
         color: ar.hot ? Qt.rgba(root.urgent.r, root.urgent.g, root.urgent.b, 0.14)
                       : Qt.rgba(root.dim2.r, root.dim2.g, root.dim2.b, 0.10)
         Text {
+          textFormat: Text.PlainText
           anchors.centerIn: parent
           text: Math.round(ar.app.cpu || 0) + "%"
           color: ar.hot ? root.urgent : root.fg
@@ -3651,6 +3686,7 @@ PanelWindow {
         radius: Style.space(12)
         color: ar.actionsOpen ? root.accentSoft : "transparent"
         Text {
+          textFormat: Text.PlainText
           anchors.centerIn: parent
           text: ar.actionsOpen ? "\uf078" : "\uf054"
           color: root.dim1
@@ -3760,6 +3796,7 @@ PanelWindow {
       color: evr.typed
     }
     Text {
+      textFormat: Text.PlainText
       anchors.left: parent.left
       anchors.leftMargin: Style.space(18)
       anchors.top: parent.top
@@ -3782,6 +3819,7 @@ PanelWindow {
       radius: Style.space(8)
       color: Qt.rgba(evr.typed.r, evr.typed.g, evr.typed.b, 0.15)
       Text {
+        textFormat: Text.PlainText
         anchors.centerIn: parent
         text: evr.kindLabel
         color: evr.typed
@@ -3808,6 +3846,7 @@ PanelWindow {
       elide: Text.ElideRight
     }
     Text {
+      textFormat: Text.PlainText
       anchors.right: parent.right
       anchors.rightMargin: Style.space(44)
       anchors.top: parent.top
@@ -3820,6 +3859,7 @@ PanelWindow {
       font.pixelSize: Style.font.caption
     }
     Text {
+      textFormat: Text.PlainText
       id: evrChevron
       z: 5
       anchors.right: parent.right
@@ -4023,6 +4063,7 @@ PanelWindow {
             radius: width / 2
             color: edp.typed
             Text {
+              textFormat: Text.PlainText
               anchors.centerIn: parent
               text: root.eventIcon(edp.ev.kind || "")
               color: "white"
@@ -4058,6 +4099,7 @@ PanelWindow {
           }
         }
         Text {
+          textFormat: Text.PlainText
           width: edpBody.width
           text: root.eventKindLabel(edp.ev.kind || "")
           color: edp.typed
@@ -4066,6 +4108,7 @@ PanelWindow {
           font.bold: true
         }
         Text {
+          textFormat: Text.PlainText
           width: edpBody.width
           text: root.eventKindExplain(edp.ev.kind || "")
           wrapMode: Text.WordWrap
@@ -4083,6 +4126,7 @@ PanelWindow {
           font.pixelSize: Style.font.caption
         }
         Text {
+          textFormat: Text.PlainText
           text: root.fmtFullDate(edp.ev.ts || 0)
           color: root.dim2
           font.family: root.contentFontFamily
@@ -4154,6 +4198,7 @@ PanelWindow {
                 anchors.centerIn: parent
                 spacing: Style.space(1)
                 Text {
+                  textFormat: Text.PlainText
                   anchors.horizontalCenter: parent.horizontalCenter
                   text: modelData.v
                   color: root.fg
@@ -4162,6 +4207,7 @@ PanelWindow {
                   font.bold: true
                 }
                 Text {
+                  textFormat: Text.PlainText
                   id: edpPillKey
                   anchors.horizontalCenter: parent.horizontalCenter
                   text: modelData.k
@@ -4192,6 +4238,7 @@ PanelWindow {
             color: Qt.rgba(root.dim2.r, root.dim2.g, root.dim2.b, 0.25)
           }
           Text {
+            textFormat: Text.PlainText
             text: "PROCESSES AT " + root.fmtTime(edp.ev.ts || 0)
             color: root.dim2
             font.family: root.contentFontFamily
@@ -4568,6 +4615,7 @@ PanelWindow {
             width: (dpStatsFlow.width - Style.space(10)) / 2
             height: Style.space(38)
             Text {
+              textFormat: Text.PlainText
               id: dpStatKey
               anchors.top: parent.top
               anchors.left: parent.left
@@ -4581,6 +4629,7 @@ PanelWindow {
               elide: Text.ElideRight
             }
             Text {
+              textFormat: Text.PlainText
               anchors.top: dpStatKey.bottom
               anchors.topMargin: Style.space(2)
               anchors.left: parent.left
@@ -4618,6 +4667,7 @@ PanelWindow {
           font.bold: true
         }
         Text {
+          textFormat: Text.PlainText
           anchors.top: dpTrendLabel.top
           anchors.right: parent.right
           text: dp.trendSummary()
@@ -4775,6 +4825,7 @@ PanelWindow {
       }
 
       Text {
+        textFormat: Text.PlainText
         width: parent.width
         visible: dp.stampLine() !== ""
         text: dp.stampLine()
@@ -4785,6 +4836,7 @@ PanelWindow {
       }
 
       Text {
+        textFormat: Text.PlainText
         width: parent.width
         visible: dp.netLine() !== ""
         text: dp.netLine()
@@ -4817,6 +4869,7 @@ PanelWindow {
               dpScroll.contentY = Math.max(0, procHeader.mapToItem(dpInfo, 0, 0).y - Style.space(4))
             }
             Text {
+              textFormat: Text.PlainText
               anchors.left: parent.left
               anchors.leftMargin: Style.space(8)
               anchors.verticalCenter: parent.verticalCenter
@@ -4882,6 +4935,7 @@ PanelWindow {
               height: Style.space(16)
 
               Text {
+                textFormat: Text.PlainText
                 id: dpPid
                 anchors.left: parent.left
                 anchors.verticalCenter: parent.verticalCenter
@@ -4933,6 +4987,7 @@ PanelWindow {
                 anchors.verticalCenter: parent.verticalCenter
                 spacing: Style.space(8)
                 Text {
+                  textFormat: Text.PlainText
                   visible: modelData.elapsed_s > 0
                   anchors.verticalCenter: parent.verticalCenter
                   text: "up " + root.fmtDur(modelData.elapsed_s)
@@ -4941,6 +4996,7 @@ PanelWindow {
                   font.pixelSize: Style.font.caption
                 }
                 Text {
+                  textFormat: Text.PlainText
                   visible: modelData.rss_mb > 0
                   anchors.verticalCenter: parent.verticalCenter
                   text: modelData.rss_mb + " MB"
@@ -4949,6 +5005,7 @@ PanelWindow {
                   font.pixelSize: Style.font.caption
                 }
                 Text {
+                  textFormat: Text.PlainText
                   visible: modelData.cpu_s > 0
                   anchors.verticalCenter: parent.verticalCenter
                   text: (modelData.cpu_s >= 10 ? Math.round(modelData.cpu_s) : modelData.cpu_s) + "s cpu"
@@ -5040,6 +5097,7 @@ PanelWindow {
             preventStealing: true
             onClicked: dp.procShowAll = true
             Text {
+              textFormat: Text.PlainText
               anchors.centerIn: parent
               text: "+ " + dp.procMore() + " more instance(s)"
               color: root.dim2
@@ -5079,6 +5137,7 @@ PanelWindow {
           anchors.verticalCenter: parent.verticalCenter
           spacing: Style.space(6)
           Text {
+            textFormat: Text.PlainText
             text: dp.legendOpen ? "\uf078  " : "\uf054  "
             color: root.dim2
             font.family: root.contentFontFamily
@@ -5099,6 +5158,7 @@ PanelWindow {
           width: parent.width
           spacing: Style.space(6)
           Text {
+            textFormat: Text.PlainText
             width: Style.space(82)
             text: modelData.h
             color: root.dim1
@@ -5107,6 +5167,7 @@ PanelWindow {
             font.bold: true
           }
           Text {
+            textFormat: Text.PlainText
             width: parent.width - Style.space(88)
             text: modelData.d
             color: root.dim2
@@ -5165,6 +5226,7 @@ PanelWindow {
       border.color: Qt.rgba(root.urgent.r, root.urgent.g, root.urgent.b, 0.55)
     }
     Text {
+      textFormat: Text.PlainText
       anchors.left: parent.left
       anchors.leftMargin: Style.space(10)
       anchors.verticalCenter: parent.verticalCenter
@@ -5210,6 +5272,7 @@ PanelWindow {
       color: Qt.rgba(root.dim2.r, root.dim2.g, root.dim2.b, 0.25)
     }
     Text {
+      textFormat: Text.PlainText
       anchors.left: parent.left
       anchors.leftMargin: Style.space(10)
       anchors.verticalCenter: parent.verticalCenter
@@ -5222,6 +5285,7 @@ PanelWindow {
     // TRUST is LEFT-aligned to the leading edge of the same chip slot the rows
     // use, so the header sits directly over the chips.
     Text {
+      textFormat: Text.PlainText
       visible: ch.midLabel !== ""
       anchors.left: parent.left
       anchors.leftMargin: Math.max(Style.space(10),
@@ -5445,6 +5509,7 @@ PanelWindow {
           border.width: 1
           border.color: Qt.rgba(root.urgent.r, root.urgent.g, root.urgent.b, 0.4)
           Text {
+            textFormat: Text.PlainText
             anchors.centerIn: parent
             text: modelData === "camera" ? "Cam" : (modelData === "mic" ? "Mic" : modelData)
             color: root.urgent
@@ -5460,6 +5525,7 @@ PanelWindow {
         radius: Style.space(7)
         color: Qt.rgba(root.dim2.r, root.dim2.g, root.dim2.b, 0.10)
         Text {
+          textFormat: Text.PlainText
           anchors.centerIn: parent
           text: "×" + pr.instances
           color: root.dim1
@@ -5478,6 +5544,7 @@ PanelWindow {
       data: pr.sparks
     }
     Text {
+      textFormat: Text.PlainText
       anchors.right: parent.right
       anchors.rightMargin: root.colRight("pid")
       anchors.verticalCenter: parent.verticalCenter
@@ -5489,6 +5556,7 @@ PanelWindow {
       font.pixelSize: Style.font.caption
     }
     Text {
+      textFormat: Text.PlainText
       anchors.right: parent.right
       anchors.rightMargin: root.colRight("net")
       anchors.verticalCenter: parent.verticalCenter
@@ -5500,6 +5568,7 @@ PanelWindow {
       font.pixelSize: Style.font.caption
     }
     Text {
+      textFormat: Text.PlainText
       anchors.right: parent.right
       anchors.rightMargin: root.colRight("disk")
       anchors.verticalCenter: parent.verticalCenter
@@ -5511,6 +5580,7 @@ PanelWindow {
       font.pixelSize: Style.font.caption
     }
     Text {
+      textFormat: Text.PlainText
       anchors.right: parent.right
       anchors.rightMargin: root.colRight("gpu")
       anchors.verticalCenter: parent.verticalCenter
@@ -5522,6 +5592,7 @@ PanelWindow {
       font.pixelSize: Style.font.caption
     }
     Text {
+      textFormat: Text.PlainText
       anchors.right: parent.right
       anchors.rightMargin: root.colRight("mem")
       anchors.verticalCenter: parent.verticalCenter
@@ -5543,6 +5614,7 @@ PanelWindow {
       color: pr.critical ? Qt.rgba(root.urgent.r, root.urgent.g, root.urgent.b, 0.14)
                          : Qt.rgba(root.dim2.r, root.dim2.g, root.dim2.b, 0.10)
       Text {
+        textFormat: Text.PlainText
         anchors.centerIn: parent
         text: Math.round(pr.cpu) + "%"
         color: pr.critical ? root.urgent : root.fg
@@ -6123,6 +6195,7 @@ PanelWindow {
           width: tip.width - Style.space(20)
           height: Math.max(tipTime.implicitHeight, tipValue.implicitHeight)
           Text {
+            textFormat: Text.PlainText
             id: tipTime
             anchors.left: parent.left
             anchors.verticalCenter: parent.verticalCenter
@@ -6131,6 +6204,7 @@ PanelWindow {
             font.pixelSize: Style.font.caption
           }
           Text {
+            textFormat: Text.PlainText
             id: tipValue
             anchors.right: parent.right
             anchors.verticalCenter: parent.verticalCenter
@@ -6179,6 +6253,7 @@ PanelWindow {
               elide: Text.ElideRight
             }
             Text {
+              textFormat: Text.PlainText
               id: tipPct
               anchors.right: parent.right
               anchors.verticalCenter: parent.verticalCenter
@@ -6191,6 +6266,7 @@ PanelWindow {
           }
         }
         Text {
+          textFormat: Text.PlainText
           id: tipMore
           visible: tip.tipTotal > tip.tipRows.length
           width: tip.width - Style.space(20)
@@ -6203,6 +6279,7 @@ PanelWindow {
           elide: Text.ElideRight
         }
         Text {
+          textFormat: Text.PlainText
           id: tipEvents
           width: tip.width - Style.space(20)
           color: root.info

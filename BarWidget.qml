@@ -546,6 +546,7 @@ BarWidget {
           spacing: Style.space(8)
 
           Text {
+            textFormat: Text.PlainText
             text: item.glyph
             color: root.barFg
             font.family: root.bar ? root.bar.fontFamily : Style.font.family
@@ -554,6 +555,7 @@ BarWidget {
             anchors.verticalCenter: parent.verticalCenter
           }
           Text {
+            textFormat: Text.PlainText
             text: item.label
             color: root.barFg
             font.family: root.bar ? root.bar.fontFamily : Style.font.family

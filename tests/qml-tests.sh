@@ -30,6 +30,8 @@ check_run "events: the row menu clears one event through clearEvent" \
   awk '/onChosen: evr.clear\(evr.event\)/ { menu = 1 }
        /onClear: .*root.clearEvent\(ev\)/ { handler = 1 }
        END { exit !(menu && handler) }' "$window"
+check_eq "text: every computed label is plain text" "" \
+  "$(python3 "$DIR/check-plaintext.py" "$window" "$widget" | tr '\n' ' ')"
 # A component nobody instantiates is dead weight the shell still compiles.
 unused=""
 for c in $(sed -n 's/^  component \([A-Za-z]*\):.*/\1/p' "$window"); do
