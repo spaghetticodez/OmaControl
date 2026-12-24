@@ -99,10 +99,15 @@ ln -s /dev/null "$T/dev/video12"
 cp "$ROOT/backend/bootstrap.sh" "$T/bootstrap.sh"
 sed 's|/dev/video|./dev/video|g' "$ROOT/backend/privacy.sh" >"$T/privacy.sh"
 printf 'fuser() { printf "%%s\\n" "$$"; }\n' >>"$T/bootstrap.sh"
+printf 'mktemp() { printf "%%s\\n" "$*" >>"$OMCONTROL_DATA_DIR/mktemp.args"; command mktemp "$@"; }\n' >>"$T/bootstrap.sh"
+export OMCONTROL_RUN_DIR="$T/run"
 (cd "$T" && run_interp ./privacy.sh) | python3 -c '
 import json, sys
 assert any(d["device"] == "camera" for d in json.load(sys.stdin)["devices"])
 '
 check_eq "camera: discover video12 without touching hardware" 0 "$?"
+check_eq "scratch: privacy.sh keeps its scratch files in the run dir" "" \
+  "$(grep -v "^$OMCONTROL_RUN_DIR/" "$T/mktemp.args" 2>&1 | tr '\n' ' ')"
+check_eq "scratch: and removes them" "" "$(ls -A "$OMCONTROL_RUN_DIR" | tr '\n' ' ')"
 
 finish

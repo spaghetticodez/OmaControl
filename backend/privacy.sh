@@ -13,8 +13,10 @@ NOW=$(date +%s)
 
 # --- Ensure DB + events table exist ---
 # --- Collect current access entries: one per line "device|pid|name" ---
-TMP=$(mktemp)
-: >"$TMP"
+# Scratch lives in the private run dir, not in a shared temp dir.
+omc_run_dir
+TMP=$(mktemp "$OMCONTROL_RUN_DIR/.omc_priv.XXXXXX") || exit 1
+trap 'rm -f "$TMP" "$TMP.mon" "$TMP.sorted"' EXIT INT TERM
 
 # Webcam via fuser; ${device}:/dev/video*
 for dev in /dev/video[0-9]*; do

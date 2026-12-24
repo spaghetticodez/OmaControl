@@ -42,8 +42,10 @@ if [ -z "$APPS_ONLY" ] && [ -z "$DRY_RUN" ]; then
   flock -w 2 9 || exit 1
 fi
 
+# Scratch lives in the private run dir, not in a shared temp dir.
+omc_run_dir
 # Rows accumulate here and are flushed to sql-ins.py once, after the loop.
-LFILE=$(mktemp /tmp/omc_lblock.XXXXXX)
+LFILE=$(mktemp "$OMCONTROL_RUN_DIR/.omc_enf_log.XXXXXX") || exit 1
 
 log_block() {
   pid="$1"
@@ -53,10 +55,10 @@ log_block() {
     "$NOW" "$name" "$name" "$pattern" >>"$LFILE"
 }
 
-TMP=$(mktemp /tmp/omc_rules.XXXXXX)
-KFILE=$(mktemp /tmp/omc_killed.XXXXXX)
-EFILE=$(mktemp /tmp/omc_errors.XXXXXX)
 trap 'rm -f "$TMP" "$KFILE" "$EFILE" "$LFILE"' EXIT INT TERM
+TMP=$(mktemp "$OMCONTROL_RUN_DIR/.omc_enf_rules.XXXXXX") || exit 1
+KFILE=$(mktemp "$OMCONTROL_RUN_DIR/.omc_enf_done.XXXXXX") || exit 1
+EFILE=$(mktemp "$OMCONTROL_RUN_DIR/.omc_enf_err.XXXXXX") || exit 1
 
 # One python pass parses the rules, applies the protected list and matches
 # app rules against /proc (comm OR the full exe basename: comm is cut to 15

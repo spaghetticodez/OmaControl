@@ -14,6 +14,14 @@ unset DBUS_SESSION_BUS_ADDRESS HYPRLAND_INSTANCE_SIGNATURE DISPLAY WAYLAND_DISPL
 : "${OMC_BUSCTL:=/nonexistent/busctl}"
 export OMC_BUSCTL
 
+# A helper that asks for the run dir while none is set would use the live
+# /run/user one. Suites normally set their own; this is the safety net.
+OMC_LIB_RUN=""
+if [ -z "${OMCONTROL_RUN_DIR:-}" ]; then
+  OMC_LIB_RUN=$(mktemp -d "${TMPDIR:-/tmp}/omc-run.XXXXXX") || exit 1
+  export OMCONTROL_RUN_DIR="$OMC_LIB_RUN"
+fi
+
 CHECKS=0
 FAILS=0
 
@@ -52,6 +60,7 @@ check_run() {
 }
 
 finish() {
+  [ -z "$OMC_LIB_RUN" ] || rm -rf "$OMC_LIB_RUN"
   echo "1..$CHECKS"
   if [ "$FAILS" -gt 0 ]; then
     echo "# $FAILS of $CHECKS checks failed"

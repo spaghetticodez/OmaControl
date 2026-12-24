@@ -398,4 +398,8 @@ check_eq "audit log: a name with tabs and newlines stays one row in its own fiel
   "1|0|omc-xPublisherprivacy1startcameraZoom1|Unknown" \
   "$(sqlite3 "$L/history.db" "SELECT (SELECT count(*) FROM events), (SELECT count(*) FROM privacy_events), app, publisher FROM events;")"
 
+# Scratch files belong in the private run dir, not in a shared /tmp.
+check_eq "scratch: no helper creates files in /tmp or an inherited TMPDIR" "" \
+  "$(grep -n 'mktemp\|/tmp' "$ROOT"/backend/*.sh | grep -v 'mktemp "\$OMCONTROL_RUN_DIR/\|mktemp "\$_log\.' | cut -d: -f1,2 | sed "s|$ROOT/||" | tr '\n' ' ')"
+
 finish
