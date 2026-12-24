@@ -114,7 +114,9 @@ else
   fi
 fi
 
-# Escape for JSON
-FINAL=$(echo "$FINAL" | sed 's/"/\\"/g' | tr '\n' ' ')
-
-echo "{\"name\":\"$NAME\",\"description\":\"$FINAL\",\"package\":\"$PKG\"}"
+# Escape every field, then use printf: dash's echo reinterprets backslashes.
+esc() {
+  printf '%s' "$1" | tr -d '\000-\037\177' | sed 's/\\/\\\\/g; s/"/\\"/g'
+}
+printf '{"name":"%s","description":"%s","package":"%s"}\n' \
+  "$(esc "$NAME")" "$(esc "$FINAL")" "$(esc "$PKG")"

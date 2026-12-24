@@ -92,4 +92,11 @@ check_eq "purge: packaged row untouched" "Tool · with a dot" \
 LEFT=$(cat "$OMCONTROL_DB" "$OMCONTROL_DB-wal" 2>/dev/null | grep -ac 'LEGACY_SECRET')
 check_eq "purge: no legacy secret bytes left in db/wal" "0" "$LEFT"
 
+odd='odd"name\test'
+run_interp "$ROOT/backend/process-info.sh" "$odd" | python3 -c '
+import json, sys
+assert json.load(sys.stdin)["name"] == sys.argv[1]
+' "$odd"
+check_eq "process-info: quotes and backslashes survive JSON" 0 "$?"
+
 finish
