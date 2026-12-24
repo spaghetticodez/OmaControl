@@ -98,15 +98,11 @@ PanelWindow {
   readonly property color danger: root.urgent
   readonly property color neutral: root.muted
 
-  readonly property color okSoft: root.softColor(ok)
   readonly property color warnSoft: root.softColor(warn)
-  readonly property color infoSoft: root.softColor(info)
-  readonly property color dangerSoft: root.softColor(urgent)
 
   // Readable text color for a filled surface (perceived-luminance test), so
   // a light accent on a light theme still gets dark-on-fill text instead of
   // the white-on-white that a fixed "#FFFFFF" produced.
-  readonly property color onAccent: root.onColor(accent)
   function onColor(bg) {
     var lum = 0.2126 * bg.r + 0.7152 * bg.g + 0.0722 * bg.b
     return lum > 0.6 ? Qt.rgba(0.06, 0.06, 0.07, 1) : Qt.rgba(1, 1, 1, 1)
@@ -182,7 +178,6 @@ PanelWindow {
 
   // Net and Disk series are KB/s (bytes), matching the pill/popup/tooltip.
   readonly property var chartPtsRaw: root.seriesFor(root.selMetric, root.chartWindow)
-  readonly property real chartScale: 1
   readonly property string chartUnit: root.metricUnits[root.selMetric] || ""
   readonly property var chartPts: root.chartPtsRaw
 
@@ -199,8 +194,6 @@ PanelWindow {
   property string procSort: "cpu"
   property string appSort: "cpu"
   property bool showDisabledOnly: false
-  property var dismissedAlerts: []
-  property string alertFilter: "all"
   property string eventFilter: "all"
   property string eventSearch: ""
   property var filteredEvents: []
@@ -226,7 +219,6 @@ PanelWindow {
   property bool barPrefsLoaded: false
   property bool perProcNet: true
   readonly property string dataDir: Quickshell.env("HOME") + "/.local/share/omcontrol"
-  readonly property string barStatsPath: dataDir + "/barstats.json"
 
   // Hardened spawner: helpers run under a fixed absolute interpreter through
   // the stdio-cap wrapper with a GNU timeout (own process group → group
@@ -365,8 +357,6 @@ PanelWindow {
   // Fixed badge width: enough for the longer of the two labels plus its icon, so
   // Verified and Unsigned are exactly the same size whichever is showing.
   readonly property real trustChipW: Style.space(116)
-  readonly property var filteredAlerts: root.computeAlerts()
-  readonly property int activeAlertCount: root.filteredAlerts.length
 
   // History-graph markers: per-kind visibility from the Alerts tab, plus the
   // master toggle as an override. Notifications stay mode-property only.
@@ -798,21 +788,6 @@ PanelWindow {
     confirmBar.show(name)
   }
 
-  function computeAlerts() {
-    var src = root.sample.alerts || []
-    var f = root.alertFilter
-    var out = []
-    for (var i = 0; i < src.length; i++) {
-      var a = src[i]
-      if (a.priv === true && root.alertMode("App Activity") === "none") continue
-      if (f === "critical" && a.severity !== "critical") continue
-      if (f === "info" && a.severity !== "info") continue
-      if (root.dismissedAlerts.indexOf(a.kind + "|" + a.ts + "|" + a.msg) >= 0) continue
-      out.push(a)
-    }
-    return out
-  }
-
   // Event kinds by filter bucket (spec: superset of entry types).
   function bucketKinds(f) {
     switch (f) {
@@ -1067,12 +1042,6 @@ PanelWindow {
   // Disable with confirm; enable is non-destructive so goes straight through.
   function disableApp(name) { root.confirmedDisable(name) }
   function enableApp(name) { root.appAction("enable", name) }
-
-  function dismissAlert(key) {
-    var arr = root.dismissedAlerts.slice()
-    if (arr.indexOf(key) < 0) arr.push(key)
-    root.dismissedAlerts = arr
-  }
 
   function sparksFor(name) {
     var snaps = root.sample.snaps
@@ -3712,102 +3681,6 @@ PanelWindow {
     }
   }
 
-  component AlertRow: Item {
-    id: alr
-    property var alert: ({})
-    property bool hovered: false
-    signal dismissed()
-    implicitHeight: Style.space(36)
-    width: parent ? parent.width : 0
-    readonly property color dot: alr.alert.severity === "critical" ? root.urgent
-                : (alr.alert.severity === "warning" ? root.accent : root.dim1)
-
-    BorderSurface {
-      anchors.fill: parent
-      radius: Style.cornerRadius
-      // Flat at rest; the severity dot is the colour carrier and the fill is
-      // reserved for critical alerts and hover.
-      color: alr.dot === root.urgent
-          ? Qt.rgba(root.urgent.r, root.urgent.g, root.urgent.b, alr.hovered ? 0.13 : 0.07)
-          : (alr.hovered ? Qt.rgba(root.dim2.r, root.dim2.g, root.dim2.b, 0.11) : "transparent")
-      borderSpec: alr.hovered
-          ? Border.flat(Qt.rgba(alr.dot.r, alr.dot.g, alr.dot.b, 0.3), 1)
-          : Border.none()
-      Behavior on color { ColorAnimation { duration: 60 } }
-    }
-    MouseArea {
-      anchors.fill: parent
-      hoverEnabled: true
-      onEntered: alr.hovered = true
-      onExited: alr.hovered = false
-    }
-    Rectangle {
-      anchors.left: parent.left
-      anchors.leftMargin: Style.space(12)
-      anchors.verticalCenter: parent.verticalCenter
-      width: Style.space(8)
-      height: Style.space(8)
-      radius: Style.space(4)
-      color: alr.dot
-    }
-    Text {
-      anchors.left: parent.left
-      anchors.leftMargin: Style.space(28)
-      anchors.verticalCenter: parent.verticalCenter
-      width: Style.space(44)
-      text: { var k = alr.alert.kind || ""; k === "proc" ? "PROC" : k.toUpperCase() }
-      color: root.dim1
-      font.family: root.contentFontFamily
-      font.pixelSize: Style.font.caption
-      font.bold: true
-    }
-    Text {
-      anchors.left: parent.left
-      anchors.leftMargin: Style.space(80)
-      anchors.right: dismissBtn.left
-      anchors.rightMargin: Style.space(8)
-      anchors.verticalCenter: parent.verticalCenter
-      textFormat: Text.PlainText
-      text: alr.alert.msg || ""
-      color: root.fg
-      font.family: root.contentFontFamily
-      font.pixelSize: Style.font.caption
-      elide: Text.ElideRight
-    }
-    Text {
-      anchors.right: dismissBtn.left
-      anchors.rightMargin: Style.space(10)
-      anchors.verticalCenter: parent.verticalCenter
-      text: root.fmtAgo(alr.alert.ts || 0)
-      color: root.dim2
-      font.family: root.contentFontFamily
-      font.pixelSize: Style.font.caption
-    }
-    Rectangle {
-      id: dismissBtn
-      anchors.right: parent.right
-      anchors.rightMargin: Style.space(6)
-      anchors.verticalCenter: parent.verticalCenter
-      width: Style.space(22)
-      height: Style.space(22)
-      radius: Style.space(12)
-      color: "transparent"
-      Text {
-        anchors.centerIn: parent
-        text: "\uf00d"
-        color: root.dim1
-        font.family: root.contentFontFamily
-        font.pixelSize: Style.font.caption
-      }
-      MouseArea {
-        anchors.fill: parent
-        hoverEnabled: true
-        cursorShape: Qt.PointingHandCursor
-        onClicked: alr.dismissed()
-      }
-    }
-  }
-
   component EventRow: Item {
     id: evr
     property var event: ({})
@@ -4407,7 +4280,6 @@ PanelWindow {
     implicitHeight: Style.space(300)
     // Header (avatar + name + badges) + description, then the scroll body at its
     // natural height (capped), then the action-chip row and its margins.
-    readonly property real bodyH: dpScroll.contentHeight
     height: {
       var head = dpDesc.y + dpDesc.height + Style.space(14)
       var body = dpScroll.contentHeight
@@ -4441,12 +4313,6 @@ PanelWindow {
       if (!dp.stats) return dp.statsBusy ? "Scanning tracked history…" : ""
       function d(ts) { return new Date(ts * 1000).toLocaleDateString() }
       return "Since first tracked: " + dp.stats.samples + " samples · " + d(dp.stats.first_ts) + " → " + d(dp.stats.last_ts)
-    }
-    function cpuNote() {
-      if (!dp.stats) return ""
-      var cores = dp.stats.cores || 0
-      return "CPU is a share of total capacity — 100% means all "
-             + (cores > 1 ? Math.round(cores) + " logical CPUs are busy" : "CPU capacity is in use")
     }
     function netLine() {
       if (dp.netInfo) {

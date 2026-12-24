@@ -30,6 +30,12 @@ check_run "events: the row menu clears one event through clearEvent" \
   awk '/onChosen: evr.clear\(evr.event\)/ { menu = 1 }
        /onClear: .*root.clearEvent\(ev\)/ { handler = 1 }
        END { exit !(menu && handler) }' "$window"
+# A component nobody instantiates is dead weight the shell still compiles.
+unused=""
+for c in $(sed -n 's/^  component \([A-Za-z]*\):.*/\1/p' "$window"); do
+  [ "$(grep -c "\\b$c\\b" "$window")" -gt 1 ] || unused="$unused $c"
+done
+check_eq "window: every inline component is used" "" "$unused"
 
 check_run "NET: process and app rows never substitute host traffic" \
   awk '/id: arNet$/ { app = 1 }
@@ -252,7 +258,7 @@ JS
   check_eq "resident: one decision per poll, fallback after empty replies, capped backoff, off by default" 0 "$?"
   check_run "labels: total CPU capacity, VRAM share for processes, GPU load for device" \
     awk '/100% means one core|100% = one core|PEAK GPU/ { bad = 1 }
-         /100% means all/ { cpu++ }
+         /share of total CPU capacity/ { cpu++ }
          /PEAK VRAM/ { vram++ }
          /key: "gpu".*label: "VRAM"/ { col = 1 }
          /OMCPill .*label: "GPU"/ { device = 1 }

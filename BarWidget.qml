@@ -46,9 +46,6 @@ BarWidget {
   readonly property bool bellActive: root.barShowBell && root.unreadCount > 0
 
   readonly property bool ready: lastData !== null
-  readonly property real cpuPct: ready ? lastData.cpu_pct : 0
-  readonly property int cpuTemp: ready ? lastData.cpu_temp : 0
-  readonly property int gpuTemp: ready ? lastData.gpu_temp : 0
   readonly property bool alert: ready ? Model.hasAlert(lastData) || privacyAlert : false
 
   // ---- stale-data indicator: lastData.ts is stamped by collect.sh; when the
@@ -249,7 +246,6 @@ BarWidget {
   // the shell's environment (user PATH, LD_*, locale) can influence the
   // collector or let a shadow executable be resolved.
   readonly property string dataDir: Quickshell.env("HOME") + "/.local/share/omcontrol"
-  readonly property string barStatsPath: dataDir + "/barstats.json"
   readonly property string runnerPath: Qt.resolvedUrl("backend/run-capped.sh").toString().replace("file://", "")
   readonly property string prefsPath: Qt.resolvedUrl("backend/prefs.py").toString().replace("file://", "")
   readonly property int maxOutputBytes: 1048576
