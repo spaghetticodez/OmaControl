@@ -278,7 +278,9 @@ for dmn_dev in /sys/class/block/dm-*/dm/name; do
   DM_MAP="$DM_MAP$_v/${_d##*/}
 "
 done
-DISK_OUT=$(df -P 2>/dev/null | OMC_DM_MAP="$DM_MAP" OMC_DISKIO="$DISKIO" awk '
+# Skip stalled network mounts and efivarfs. Querying EFI free space can
+# stall USB audio in firmware, even though we discard the row below.
+DISK_OUT=$(df -P -l -x efivarfs 2>/dev/null | OMC_DM_MAP="$DM_MAP" OMC_DISKIO="$DISKIO" awk '
   function esc(s,   o, c, i) {
     gsub(/[\x00-\x1F\x7F]/, "", s); o = ""
     for (i = 1; i <= length(s); i++) {

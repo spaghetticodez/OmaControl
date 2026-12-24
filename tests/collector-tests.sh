@@ -322,4 +322,15 @@ printf '%s Current\n' "$(date +%s)" >>"$T/new_apps.log"
 check_run "retention: CLI uses the same launch log policy" "$ROOT/omcontrol" prune --events 600
 check_eq "retention: CLI retains current launch only" Current "$(awk '{print $2}' "$T/new_apps.log")"
 
+# Record only df's arguments in a private copy; bootstrap pins PATH.
+cp -R "$ROOT/backend" "$T/df-check"
+cat >>"$T/df-check/bootstrap.sh" <<'STUB'
+df() {
+  printf '%s\n' "$*" >"$OMCONTROL_DATA_DIR/df.args"
+  command df "$@"
+}
+STUB
+run_interp "$T/df-check/collect.sh" >/dev/null
+check_eq "collect: df skips network mounts and firmware variables" "-P -l -x efivarfs" "$(cat "$T/df.args")"
+
 finish
