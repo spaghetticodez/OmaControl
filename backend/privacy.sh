@@ -17,7 +17,7 @@ TMP=$(mktemp)
 : >"$TMP"
 
 # Webcam via fuser; ${device}:/dev/video*
-for dev in /dev/video0 /dev/video1 /dev/video2; do
+for dev in /dev/video[0-9]*; do
   if [ -c "$dev" ]; then
     PIDS=$(fuser "$dev" 2>/dev/null | tr -s ' ')
     if [ -n "$PIDS" ]; then

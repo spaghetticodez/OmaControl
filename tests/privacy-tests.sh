@@ -93,4 +93,16 @@ check_eq "mic: no captures, no devices" "" "$(printf '%s' "$OUT" | devices)"
 check_eq "mic: stop events logged" "3" \
   "$(sqlite3 "$OMCONTROL_DB" "SELECT count(*) FROM privacy_events WHERE action='stop';")"
 
+# Exercise camera discovery without opening a camera or scanning real devices.
+mkdir "$T/dev"
+ln -s /dev/null "$T/dev/video12"
+cp "$ROOT/backend/bootstrap.sh" "$T/bootstrap.sh"
+sed 's|/dev/video|./dev/video|g' "$ROOT/backend/privacy.sh" >"$T/privacy.sh"
+printf 'fuser() { printf "%%s\\n" "$$"; }\n' >>"$T/bootstrap.sh"
+(cd "$T" && run_interp ./privacy.sh) | python3 -c '
+import json, sys
+assert any(d["device"] == "camera" for d in json.load(sys.stdin)["devices"])
+'
+check_eq "camera: discover video12 without touching hardware" 0 "$?"
+
 finish
