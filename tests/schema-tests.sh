@@ -28,7 +28,9 @@ q() {
 }
 
 tables() { q "$1" "SELECT count(*) FROM sqlite_master WHERE type='table' AND name IN ('metrics','proc_history','app_meta','events');"; }
-indexes() { q "$1" "SELECT count(*) FROM sqlite_master WHERE type='index' AND name IN ('idx_metrics_ts','idx_proc_history_ts','idx_events_ts') AND sql IS NOT NULL;"; }
+indexes() { q "$1" "SELECT count(*) FROM sqlite_master WHERE type='index' AND name IN ('idx_events_ts','idx_priv_ts') AND sql IS NOT NULL;"; }
+# ts is the INTEGER PRIMARY KEY of both tables: these two only duplicated it.
+legacy() { q "$1" "SELECT count(*) FROM sqlite_master WHERE type='index' AND name IN ('idx_metrics_ts','idx_proc_history_ts');"; }
 columns() { q "$1" "SELECT count(*) FROM pragma_table_info('metrics');"; }
 uv() { q "$1" "PRAGMA user_version;"; }
 
@@ -47,10 +49,11 @@ DB="$T/h.db"
 schema_repair "$DB" "$T"
 rc=$?
 check_eq "fresh DB: repair exits 0" "0" "$rc"
-check_eq "fresh DB: user_version=6" "6" "$(uv "$DB")"
+check_eq "fresh DB: user_version=7" "7" "$(uv "$DB")"
 check_eq "fresh DB: privacy read flag" 1 "$(q "$DB" "SELECT count(*) FROM pragma_table_info('privacy_events') WHERE name='read';")"
 check_eq "fresh DB: 4 base tables" "4" "$(tables "$DB")"
-check_eq "fresh DB: 3 base indexes" "3" "$(indexes "$DB")"
+check_eq "fresh DB: 2 base indexes" "2" "$(indexes "$DB")"
+check_eq "fresh DB: no duplicate ts indexes" "0" "$(legacy "$DB")"
 check_eq "fresh DB: 15 metric columns" "15" "$(columns "$DB")"
 check_eq "fresh DB: journal_mode=wal" "wal" "$(q "$DB" "PRAGMA journal_mode;")"
 if [ -f "$T/.omc_wal_on" ]; then
@@ -66,9 +69,9 @@ DB="$T/h.db"
 : >"$DB"
 repair_ok "$DB" "$T"
 check_eq "empty DB: repair exits 0" "0" "$?"
-check_eq "empty DB: user_version=6" "6" "$(uv "$DB")"
+check_eq "empty DB: user_version=7" "7" "$(uv "$DB")"
 check_eq "empty DB: 4 base tables" "4" "$(tables "$DB")"
-check_eq "empty DB: 3 base indexes" "3" "$(indexes "$DB")"
+check_eq "empty DB: 2 base indexes" "2" "$(indexes "$DB")"
 check_eq "empty DB: journal_mode=wal" "wal" "$(q "$DB" "PRAGMA journal_mode;")"
 rm -rf "$T"
 
@@ -82,7 +85,7 @@ rc=$?
 check_eq "missing metrics table: repair exits 0" "0" "$rc"
 check_eq "missing metrics table: 4 tables" "4" "$(tables "$DB")"
 check_eq "missing metrics table: metric columns restored" "15" "$(columns "$DB")"
-check_eq "missing metrics table: user_version=6" "6" "$(uv "$DB")"
+check_eq "missing metrics table: user_version=7" "7" "$(uv "$DB")"
 rm -rf "$T"
 
 # --------------------------------- v5-marked but the other three tables gone
@@ -94,20 +97,20 @@ schema_repair "$DB" "$T"
 rc=$?
 check_eq "missing proc_history/app_meta/events: repair exits 0" "0" "$rc"
 check_eq "missing proc_history/app_meta/events: 4 tables" "4" "$(tables "$DB")"
-check_eq "missing proc_history/app_meta/events: 3 indexes" "3" "$(indexes "$DB")"
-check_eq "missing proc_history/app_meta/events: user_version=6" "6" "$(uv "$DB")"
+check_eq "missing proc_history/app_meta/events: 2 indexes" "2" "$(indexes "$DB")"
+check_eq "missing proc_history/app_meta/events: user_version=7" "7" "$(uv "$DB")"
 rm -rf "$T"
 
 # ------------------------------------------------- v5-marked but indexes gone
 T=$(tdir)
 DB="$T/h.db"
 schema_repair "$DB" "$T" || true
-sqlite3 "$DB" "DROP INDEX idx_metrics_ts; DROP INDEX idx_proc_history_ts; DROP INDEX idx_events_ts; PRAGMA user_version=5;" 2>/dev/null
+sqlite3 "$DB" "DROP INDEX idx_events_ts; DROP INDEX idx_priv_ts; PRAGMA user_version=5;" 2>/dev/null
 schema_repair "$DB" "$T"
 rc=$?
 check_eq "missing indexes: repair exits 0" "0" "$rc"
-check_eq "missing indexes: 3 indexes restored" "3" "$(indexes "$DB")"
-check_eq "missing indexes: user_version=6" "6" "$(uv "$DB")"
+check_eq "missing indexes: 2 indexes restored" "2" "$(indexes "$DB")"
+check_eq "missing indexes: user_version=7" "7" "$(uv "$DB")"
 rm -rf "$T"
 
 # ----------------------------------------- v4-layout metrics marked as v5
@@ -135,7 +138,7 @@ schema_repair "$DB" "$T"
 rc=$?
 check_eq "v4-layout marked v5: repair exits 0" "0" "$rc"
 check_eq "v4-layout marked v5: metric columns added" "15" "$(columns "$DB")"
-check_eq "v4-layout marked v5: user_version=6" "6" "$(uv "$DB")"
+check_eq "v4-layout marked v5: user_version=7" "7" "$(uv "$DB")"
 rm -rf "$T"
 
 # --------------------------------------- unmarked v4-layout DB (version bump)
@@ -161,7 +164,29 @@ schema_repair "$DB" "$T"
 rc=$?
 check_eq "unmarked v4-layout: repair exits 0" "0" "$rc"
 check_eq "unmarked v4-layout: metric columns added" "15" "$(columns "$DB")"
-check_eq "unmarked v4-layout: user_version bumped to 6" "6" "$(uv "$DB")"
+check_eq "unmarked v4-layout: user_version bumped to 7" "7" "$(uv "$DB")"
+rm -rf "$T"
+
+# ------------------------------------- v6 DB: duplicate ts indexes are dropped
+T=$(tdir)
+DB="$T/h.db"
+schema_repair "$DB" "$T" || true
+sqlite3 "$DB" "CREATE INDEX IF NOT EXISTS idx_metrics_ts ON metrics(ts);
+  CREATE INDEX IF NOT EXISTS idx_proc_history_ts ON proc_history(ts);
+  INSERT INTO metrics(ts, cpu_pct) VALUES (10, 1.5), (20, 2.5);
+  INSERT INTO proc_history(ts, procs) VALUES (10, '[]');
+  PRAGMA user_version=6;" 2>/dev/null
+check_eq "v6 upgrade: fixture has both duplicate indexes" "2" "$(legacy "$DB")"
+check_run "v6 upgrade: repair exits 0" schema_repair "$DB" "$T"
+check_eq "v6 upgrade: duplicate indexes dropped" "0" "$(legacy "$DB")"
+check_eq "v6 upgrade: user_version=7" "7" "$(uv "$DB")"
+check_eq "v6 upgrade: rows kept" "2:1" "$(q "$DB" "SELECT (SELECT count(*) FROM metrics) || ':' || (SELECT count(*) FROM proc_history);")"
+check_eq "v6 upgrade: database intact" "ok" "$(q "$DB" 'PRAGMA integrity_check;')"
+# An older collector run against this database recreates them; the next
+# current tick must converge again even though the version already says 7.
+sqlite3 "$DB" "CREATE INDEX idx_metrics_ts ON metrics(ts);" 2>/dev/null
+check_run "v7 with a recreated duplicate: repair exits 0" schema_repair "$DB" "$T"
+check_eq "v7 with a recreated duplicate: dropped again" "0" "$(legacy "$DB")"
 rm -rf "$T"
 
 # ---------------------------------------------------------- corrupt file
@@ -248,9 +273,9 @@ schema_repair "$DB" "$T" || true
 schema_repair "$DB" "$T"
 rc=$?
 check_eq "second repair (idempotent): exits 0" "0" "$rc"
-check_eq "second repair (idempotent): user_version=6" "6" "$(uv "$DB")"
+check_eq "second repair (idempotent): user_version=7" "7" "$(uv "$DB")"
 check_eq "second repair (idempotent): 4 tables" "4" "$(tables "$DB")"
-check_eq "second repair (idempotent): 3 indexes" "3" "$(indexes "$DB")"
+check_eq "second repair (idempotent): 2 indexes" "2" "$(indexes "$DB")"
 check_eq "second repair (idempotent): 15 metric columns" "15" "$(columns "$DB")"
 rm -rf "$T"
 

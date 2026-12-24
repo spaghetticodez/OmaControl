@@ -24,9 +24,9 @@
 #   omcontrol prune [--metrics S] [--procs S] [--events S]  drop old rows
 #   omcontrol vacuum                  checkpoint + VACUUM + ANALYZE
 #
-# R accepts 5m/10m/30m/1h/6h/24h/3d. M = cpu|mem|gpu|gtemp|ctemp.
+# R accepts 5m/10m/30m/1h/6h/24h/2d. M = cpu|mem|gpu|gtemp|ctemp.
 # TS = epoch seconds. Prune windows default to the collector's retention
-# (7d metrics / 1d proc_history / 14d events) unless overridden.
+# (2d metrics / 1d proc_history / 14d events) unless overridden.
 
 set -u
 SNIPS_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -54,7 +54,7 @@ parse_range() {
     1h) echo 3600 ;;
     6h) echo 21600 ;;
     24h) echo 86400 ;;
-    3d) echo 259200 ;;
+    2d) echo 172800 ;;
     *[0-9]) echo "$v" ;;
     *) echo 3600 ;;
   esac
@@ -162,7 +162,7 @@ PY
 
 do_prune() {
   require_db
-  local keep_metrics="${OMCONTROL_RETENTION_METRICS:-604800}"
+  local keep_metrics="${OMCONTROL_RETENTION_METRICS:-172800}"
   local keep_procs="${OMCONTROL_RETENTION_PROCS:-86400}"
   local keep_events="${OMCONTROL_RETENTION_EVENTS:-1209600}"
   while [ $# -gt 0 ]; do

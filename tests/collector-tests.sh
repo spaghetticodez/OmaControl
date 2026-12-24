@@ -97,9 +97,9 @@ if [ "$rc1" -ne 0 ]; then
   sed 's/^/  /' "$T/out1.err"
 fi
 
-check_eq "collect #1: user_version=6" "6" "$(q "$OMCONTROL_DB" "PRAGMA user_version;")"
+check_eq "collect #1: user_version=7" "7" "$(q "$OMCONTROL_DB" "PRAGMA user_version;")"
 check_eq "collect #1: 4 base tables" "4" "$(q "$OMCONTROL_DB" "SELECT count(*) FROM sqlite_master WHERE type='table' AND name IN ('metrics','proc_history','app_meta','events');")"
-check_eq "collect #1: 3 base indexes" "3" "$(q "$OMCONTROL_DB" "SELECT count(*) FROM sqlite_master WHERE type='index' AND name IN ('idx_metrics_ts','idx_proc_history_ts','idx_events_ts') AND sql IS NOT NULL;")"
+check_eq "collect #1: 2 base indexes, duplicate ts indexes dropped" "2:0" "$(q "$OMCONTROL_DB" "SELECT (SELECT count(*) FROM sqlite_master WHERE type='index' AND name IN ('idx_events_ts','idx_priv_ts') AND sql IS NOT NULL) || ':' || (SELECT count(*) FROM sqlite_master WHERE type='index' AND name IN ('idx_metrics_ts','idx_proc_history_ts'));")"
 check_eq "collect #1: 15 metric columns" "15" "$(q "$OMCONTROL_DB" "SELECT count(*) FROM pragma_table_info('metrics');")"
 check_eq "collect #1: journal_mode=wal" "wal" "$(q "$OMCONTROL_DB" "PRAGMA journal_mode;")"
 if [ -f "$T/.omc_wal_on" ]; then
@@ -310,7 +310,10 @@ q "$OMCONTROL_DB" "DROP TRIGGER reject_metric;
 printf '101 Demo  App\n99 Old\n100 Boundary\n' >"$T/new_apps.log"
 touch -d '2 hours ago' "$T/.omc_wal_on" "$OMCONTROL_RUN_DIR/.omc_ps.123" "$OMCONTROL_RUN_DIR/.omc_keep.123"
 printf '0\n' >"$OMCONTROL_RUN_DIR/.omc_proc_min"
+q "$OMCONTROL_DB" "INSERT INTO metrics(ts) VALUES ($((1209700 - 172801))),($((1209700 - 172800)));"
 check_run "retention: tick at event cutoff" spike_tick $((1209600 + 100)) 10 90
+check_eq "retention: samples older than two days go, the cutoff stays" "$((1209700 - 172800)),1209700" \
+  "$(q "$OMCONTROL_DB" "SELECT group_concat(ts) FROM (SELECT ts FROM metrics ORDER BY ts);")"
 check_run "cleanup: leave the persistent WAL marker alone" test -f "$T/.omc_wal_on"
 check_run "cleanup: remove interrupted process scratch" test ! -e "$OMCONTROL_RUN_DIR/.omc_ps.123"
 check_run "cleanup: ignore unrelated run files" test -e "$OMCONTROL_RUN_DIR/.omc_keep.123"
@@ -321,6 +324,11 @@ check_eq "retention: expired launches only" '101 Demo  App
 printf '%s Current\n' "$(date +%s)" >>"$T/new_apps.log"
 check_run "retention: CLI uses the same launch log policy" "$ROOT/omcontrol" prune --events 600
 check_eq "retention: CLI retains current launch only" Current "$(awk '{print $2}' "$T/new_apps.log")"
+REAL_NOW=$(date +%s)
+q "$OMCONTROL_DB" "INSERT INTO metrics(ts) VALUES ($((REAL_NOW - 259200))),($((REAL_NOW - 86400)));"
+"$ROOT/omcontrol" prune >/dev/null
+check_eq "retention: CLI default keeps two days of samples" "$((REAL_NOW - 86400))" \
+  "$(q "$OMCONTROL_DB" "SELECT group_concat(ts) FROM metrics;")"
 
 # Record only df's arguments in a private copy; bootstrap pins PATH.
 cp -R "$ROOT/backend" "$T/df-check"

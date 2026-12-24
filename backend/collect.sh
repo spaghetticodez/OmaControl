@@ -706,7 +706,7 @@ PROCS=$(awk '
 # --- Persist sample, prune old data, and record metric spikes all in ONE
 #     sqlite3 call (was 5 separate invocations per tick). ---
 SQL="INSERT OR REPLACE INTO metrics (ts, cpu_pct, mem_used_mb, mem_total_mb, gpu_pct, gpu_mem_mb, gpu_temp, cpu_temp, proc_count, disk_pct, disk_io, disk_r, disk_w, net_rx_bytes, net_tx_bytes) VALUES ($NOW, $CPU_PCT, $MEM_USED_MB, $MEM_TOTAL_MB, $GPU_PCT, $GPU_MEM, $GPU_TEMP, $CPU_TEMP, $PROC_COUNT, $DISK_MAX_PCT, $DISK_IO_TOT, $DISK_R_TOT, $DISK_W_TOT, $NET_TOT_RX, $NET_TOT_TX);
-DELETE FROM metrics WHERE ts < $NOW - 604800;
+DELETE FROM metrics WHERE ts < $NOW - 172800;
 DELETE FROM proc_history WHERE ts < $NOW - 86400;
 DELETE FROM events WHERE ts < $NOW - 1209600;
 DELETE FROM privacy_events WHERE ts < $NOW - 1209600;"

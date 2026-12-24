@@ -89,7 +89,7 @@ def verify(data, engine):
     live = json.loads((HOME / 'run/proc.live').read_bytes())
     assert live['procs'] == data['processes'] and live['collector_engine'] == engine
     with contextlib.closing(sqlite3.connect(HOME / 'history.db')) as db:
-        assert db.execute('pragma user_version').fetchone() == (6,)
+        assert db.execute('pragma user_version').fetchone() == (7,)
         assert db.execute('pragma quick_check').fetchone() == ('ok',)
         assert db.execute('select count(*) from metrics where ts=?', (data['ts'],)).fetchone() == (1,)
     assert SECRET not in json.dumps(data).encode()

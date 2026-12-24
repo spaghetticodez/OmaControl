@@ -12,11 +12,14 @@
 # verified state — see schema_repair(). No version is ever bumped before the
 # complete object set and column set are proven present, so an interrupted
 # migration can never leave a permanently-stuck, version-marked DB.
-SCHEMA_VERSION=6
+SCHEMA_VERSION=7
 
-# Five tables and four indexes, including the formerly optional privacy log.
+# Five tables and two indexes, including the formerly optional privacy log.
 REQUIRED_BASE_TABLES="'metrics','proc_history','app_meta','events','privacy_events'"
-REQUIRED_BASE_INDEXES="'idx_metrics_ts','idx_proc_history_ts','idx_events_ts','idx_priv_ts'"
+REQUIRED_BASE_INDEXES="'idx_events_ts','idx_priv_ts'"
+# Dropped in v7: ts is the INTEGER PRIMARY KEY of both tables, so these only
+# duplicated it. A pre-v7 collector recreates them; repair drops them again.
+LEGACY_INDEXES="'idx_metrics_ts','idx_proc_history_ts'"
 # Metrics columns added after the version-4 layout (repaired independently of
 # the table/index check so a fresh ALTER path can be exercised).
 REQUIRED_METRICS_COLS="'disk_pct','disk_io','disk_r','disk_w','net_rx_bytes','net_tx_bytes'"
@@ -41,12 +44,10 @@ CREATE TABLE IF NOT EXISTS metrics (
   net_rx_bytes INTEGER,
   net_tx_bytes INTEGER
 );
-CREATE INDEX IF NOT EXISTS idx_metrics_ts ON metrics(ts);
 CREATE TABLE IF NOT EXISTS proc_history (
   ts INTEGER PRIMARY KEY,
   procs TEXT NOT NULL
 );
-CREATE INDEX IF NOT EXISTS idx_proc_history_ts ON proc_history(ts);
 CREATE TABLE IF NOT EXISTS app_meta (
   name TEXT PRIMARY KEY, exe TEXT, pkg TEXT, publisher TEXT,
   desc TEXT, verified INTEGER DEFAULT 0, source TEXT DEFAULT 'unknown',
@@ -78,8 +79,9 @@ schema_repair() {
   # Anything short of a complete, current schema takes the full repair below.
   OBJECT_COUNT="(SELECT count(*) FROM sqlite_master WHERE type='table' AND name IN ($REQUIRED_BASE_TABLES)) + (SELECT count(*) FROM sqlite_master WHERE type='index' AND name IN ($REQUIRED_BASE_INDEXES) AND sql IS NOT NULL)"
   PRIV_READ="(SELECT count(*) FROM pragma_table_info('privacy_events') WHERE name='read')"
-  SCHEMA_STATE=$(sqlite3 -cmd ".timeout 1500" "$DB" "SELECT (SELECT user_version FROM pragma_user_version), $OBJECT_COUNT, (SELECT count(*) FROM pragma_table_info('metrics') WHERE name IN ($REQUIRED_METRICS_COLS)), $PRIV_READ, (SELECT journal_mode FROM pragma_journal_mode);" 2>/dev/null) || return 1
-  if [ "$SCHEMA_STATE" = "$SCHEMA_VERSION|9|6|1|wal" ] && [ -f "$DATA_DIR/.omc_wal_on" ] &&
+  LEGACY_COUNT="(SELECT count(*) FROM sqlite_master WHERE type='index' AND name IN ($LEGACY_INDEXES))"
+  SCHEMA_STATE=$(sqlite3 -cmd ".timeout 1500" "$DB" "SELECT (SELECT user_version FROM pragma_user_version), $OBJECT_COUNT, (SELECT count(*) FROM pragma_table_info('metrics') WHERE name IN ($REQUIRED_METRICS_COLS)), $PRIV_READ, $LEGACY_COUNT, (SELECT journal_mode FROM pragma_journal_mode);" 2>/dev/null) || return 1
+  if [ "$SCHEMA_STATE" = "$SCHEMA_VERSION|7|6|1|0|wal" ] && [ -f "$DATA_DIR/.omc_wal_on" ] &&
     [ ! -e "${DB}.schema_mark_v4" ]; then
     return 0
   fi
@@ -91,13 +93,14 @@ schema_repair() {
   # Recheck after creation before allowing the version to advance.
   bootstrap_tables || return 1
   REQUIRED_SCHEMA=$(sqlite3 -cmd ".timeout 1500" "$DB" "SELECT $OBJECT_COUNT, $PRIV_READ;" 2>/dev/null)
-  if [ "$REQUIRED_SCHEMA" = "9|0" ]; then
+  if [ "$REQUIRED_SCHEMA" = "7|0" ]; then
     sqlite3 -cmd ".timeout 1500" "$DB" "ALTER TABLE privacy_events ADD COLUMN read INTEGER NOT NULL DEFAULT 0;" 2>/dev/null || return 1
     REQUIRED_SCHEMA=$(sqlite3 -cmd ".timeout 1500" "$DB" "SELECT $OBJECT_COUNT, $PRIV_READ;" 2>/dev/null)
   fi
-  [ "$REQUIRED_SCHEMA" = "9|1" ] || return 1
+  [ "$REQUIRED_SCHEMA" = "7|1" ] || return 1
+  sqlite3 -bail -cmd ".timeout 1500" "$DB" "DROP INDEX IF EXISTS idx_metrics_ts; DROP INDEX IF EXISTS idx_proc_history_ts;" 2>/dev/null || return 1
 
-  # Column repair is separate from the object check: a DB can have all nine
+  # Column repair is separate from the object check: a DB can have all seven
   # objects yet predate the v5 column additions.
   REQUIRED_COLS=$(sqlite3 -cmd ".timeout 1500" "$DB" "SELECT count(*) FROM pragma_table_info('metrics') WHERE name IN ($REQUIRED_METRICS_COLS);" 2>/dev/null)
   if [ "${REQUIRED_COLS:-0}" != "6" ]; then
