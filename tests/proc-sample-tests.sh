@@ -41,6 +41,16 @@ run() {
   OMC_PROC_ROOT="$P" OMC_CLOCK="$1" python3 "$ROOT/backend/proc-sample.py" "$STATE" "$IO" 20
 }
 
+# A name is whatever bytes the process chose (prctl): one that is not UTF-8
+# must not cost the whole process list.
+mkdir -p "$T/odd/7000001"
+cp "$P/meminfo" "$T/odd/meminfo"
+printf '7000001 (bad\377\376name) S 1 1 1 0 -1 0 0 0 0 0 0 0 0 0 20 0 1 0 99 0 1024\n' >"$T/odd/7000001/stat"
+ODD=$(OMC_PROC_ROOT="$T/odd" OMC_CLOCK=100 python3 "$ROOT/backend/proc-sample.py" "$T/odd.state" "$T/odd.io" 20 2>/dev/null)
+check_eq "names: a non-UTF-8 name keeps the process list" "7000001" "$(printf '%s\n' "$ODD" | awk '/bad.*name/ { print $1 }')"
+check_eq "names: and is reported as valid UTF-8" "0" \
+  "$(printf '%s\n' "$ODD" | python3 -c 'import sys; sys.stdin.buffer.read().decode()' 2>/dev/null; echo $?)"
+
 # Tick 1 at t=100: "oldhog" has burned an hour of CPU in the past, "newbusy"
 # almost none. Both baselines are recorded.
 GIB4=$((4 * 1024 * 1024 * 1024 / PAGE))

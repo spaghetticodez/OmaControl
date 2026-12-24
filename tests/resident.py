@@ -201,6 +201,10 @@ def faults():
                 time.sleep(0.05)
             else:
                 raise AssertionError(name + ': collector group survived its deadline')
+    # Bytes that are not UTF-8 in a sample (a mount point, a GPU name) cost
+    # no tick: they are replaced, as the bar does for the one-shot path.
+    fixture = module(copy('latin', {'collect.sh': '#!/bin/sh\nprintf \'{"name":"a\\377b"}\\n\'\n'}))
+    assert fixture.Worker(SH).tick() == {'name': 'a\ufffdb'}
     print('lock and write failures, update on disk, older collector, sampler failure, deadline and reply cap')
 
 

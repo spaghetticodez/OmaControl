@@ -87,15 +87,16 @@ def snapshot():
         if not pid.isdigit():
             continue
         try:
-            with open(os.path.join(PROC, pid, "stat")) as f:
+            with open(os.path.join(PROC, pid, "stat"), "rb") as f:
                 data = f.read()
         except OSError:
             continue  # exited between listdir and open
-        lp, rp = data.find("("), data.rfind(")")
+        lp, rp = data.find(b"("), data.rfind(b")")
         if lp < 0 or rp < lp:
             continue
-        comm = data[lp + 1:rp]
-        rest = data[rp + 2:].split()
+        # The name is any bytes its process chose (prctl), not always UTF-8.
+        comm = data[lp + 1:rp].decode("utf-8", "replace")
+        rest = data[rp + 2:].decode("ascii", "replace").split()
         try:
             # stat fields 14 utime, 15 stime, 22 starttime, 24 rss (1-based)
             ticks = int(rest[11]) + int(rest[12])

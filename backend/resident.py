@@ -143,7 +143,7 @@ class Worker:
         if rc or not buf:
             return None
         try:
-            data = json.loads(buf)
+            data = json.loads(buf.decode('utf-8', 'replace'))
         except ValueError:
             return None
         return data if isinstance(data, dict) else None
