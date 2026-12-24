@@ -13,7 +13,10 @@ def live_cost(run, now):
         with open(Path(run) / 'proc.live') as f:
             data = json.load(f)
         if 0 <= now - data['ts'] <= 20:
-            return {k: data[k] for k in ('psi', 'collector_cpu_ms', 'collector_wall_ms')}
+            cost = {k: data[k] for k in ('psi', 'collector_cpu_ms', 'collector_wall_ms')}
+            if data.get('collector_engine') in ('oneshot', 'resident'):
+                cost['collector_engine'] = data['collector_engine']
+            return cost
     except (OSError, ValueError, KeyError, TypeError):
         pass
     return {}

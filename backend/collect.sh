@@ -98,7 +98,21 @@ trap 'exit 1' INT TERM
 # thread-summed and can exceed 100% (300% = 3 cores of work); it is divided
 # by the core count (NCORES, counted from /proc/stat below) so every surface
 # reports average CPU across cores instead.
-python3 "$SELF_DIR/proc-sample.py" "$RUN/proc.state" "$PROC_IO_RATE" 20 "$RUN/.omc_psi.$$" >"$PS_FILE" 2>/dev/null
+#
+# Under backend/resident.py (OMC_RESIDENT=1) that worker already has the
+# sampler loaded: name the run dir on stdout, and it writes the same three
+# files for this pid, then answers "<its CPU ms> [<GPU CSV from NVML>]". No
+# answer fails the tick; the bar falls back to starting this script directly.
+WORK_MS=0 FAST_GPU="" ENGINE=oneshot
+if [ "${OMC_RESIDENT:-}" = 1 ]; then
+  ENGINE=resident
+  printf 'sample %s\n' "$RUN"
+  IFS=' ' read -r WORK_MS FAST_GPU || exit 1
+  exec </dev/null
+  case "$WORK_MS" in '' | *[!0-9]*) exit 1 ;; esac
+else
+  python3 "$SELF_DIR/proc-sample.py" "$RUN/proc.state" "$PROC_IO_RATE" 20 "$RUN/.omc_psi.$$" >"$PS_FILE" 2>/dev/null
+fi
 if ! read -r CLOCK_HZ PSI <"$RUN/.omc_psi.$$"; then
   CLOCK_HZ=0 PSI='{"cpu":null,"mem":null,"io":null}'
 fi
@@ -427,7 +441,9 @@ NVIDIA_SMI="${OMC_NVIDIA_SMI:-nvidia-smi}"
 GPU_PROC_MAP=/dev/null
 if command -v "$NVIDIA_SMI" >/dev/null 2>&1; then
   # Pin both probes to the same adapter, including the XML process table.
-  GPU_LINE=$(timeout 10 "$NVIDIA_SMI" --query-gpu=utilization.gpu,memory.used,memory.total,temperature.gpu,power.draw,fan.speed,clocks.sm,utilization.encoder,utilization.decoder --format=csv,noheader,nounits -i 0 2>/dev/null)
+  # The resident worker's NVML line has the same nine fields.
+  GPU_LINE=$FAST_GPU
+  [ -n "$GPU_LINE" ] || GPU_LINE=$(timeout 10 "$NVIDIA_SMI" --query-gpu=utilization.gpu,memory.used,memory.total,temperature.gpu,power.draw,fan.speed,clocks.sm,utilization.encoder,utilization.decoder --format=csv,noheader,nounits -i 0 2>/dev/null)
   # Every field must be a plain number ("[N/A]" and the like read as 0).
   GPU_LINE=${GPU_LINE%%"$NL"*}
   if [ -n "$GPU_LINE" ]; then
@@ -947,11 +963,11 @@ CPU_MS=null WALL_MS=null
 if [ "$CLOCK_HZ" -gt 0 ] && read -r stat_line <"/proc/$$/stat" && read -r up _ </proc/uptime; then
   # Only the state letter and numeric fields follow the last ') '.
   set -- ${stat_line##*)}
-  CPU_MS=$(((${12} + ${13} + ${14} + ${15}) * 1000 / CLOCK_HZ))
+  CPU_MS=$((WORK_MS + (${12} + ${13} + ${14} + ${15}) * 1000 / CLOCK_HZ))
   WALL_MS=$((${up%.*} * 1000 + (1${up#*.} - 100) * 10 - ${20} * 1000 / CLOCK_HZ))
   [ "$WALL_MS" -ge 0 ] || WALL_MS=0
 fi
-DIAG="\"psi\":$PSI,\"collector_cpu_ms\":$CPU_MS,\"collector_wall_ms\":$WALL_MS"
+DIAG="\"psi\":$PSI,\"collector_cpu_ms\":$CPU_MS,\"collector_wall_ms\":$WALL_MS,\"collector_engine\":\"$ENGINE\""
 # Publish cost and live process rows atomically for the CLI and window.
 if printf '{"ts":%s,%s,"procs":[%s]}\n' "$NOW" "$DIAG" "$PROCS" >"$RUN/proc.live.tmp.$$"; then
   mv -f "$RUN/proc.live.tmp.$$" "$RUN/proc.live" || rm -f "$RUN/proc.live.tmp.$$"

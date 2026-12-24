@@ -144,12 +144,15 @@ def main():
     if len(sys.argv) < 3:
         print("usage: proc-sample.py STATE_FILE IO_RATE_OUT [TOP_N]", file=sys.stderr)
         return 2
-    state_path, io_out = sys.argv[1], sys.argv[2]
-    top_n = int(sys.argv[3]) if len(sys.argv) > 3 else 20
+    return sample(sys.argv[1], sys.argv[2], int(sys.argv[3]) if len(sys.argv) > 3 else 20,
+                  sys.argv[4] if len(sys.argv) > 4 else None, sys.stdout)
 
-    if len(sys.argv) > 4:
+
+def sample(state_path, io_out, top_n, psi_out, out):
+    """One tick. Also called in-process by resident.py, once per poll."""
+    if psi_out:
         # Only numeric values or JSON null reach the shell. No extra interpreter.
-        with open(sys.argv[4], 'w') as f:
+        with open(psi_out, 'w') as f:
             print(HZ, '{"cpu":%s,"mem":%s,"io":%s}' % tuple(
                 pressure(k) for k in ('cpu', 'memory', 'io')), file=f)
 
@@ -188,7 +191,6 @@ def main():
     with open(io_out, "w") as f:
         for cpu, rss, pid, mem, comm, io_kbs in rows:
             f.write("%d %.1f %.3f\n" % (pid, io_kbs, rss * PAGE / 1048576))
-    out = sys.stdout
     for cpu, rss, pid, mem, comm, io_kbs in rows:
         out.write("%d %.1f %.1f %s\n" % (pid, cpu, mem, comm.replace("\n", " ")))
     return 0
