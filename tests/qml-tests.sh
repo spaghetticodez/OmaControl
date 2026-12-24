@@ -239,6 +239,13 @@ JS
          /key: "gpu".*label: "VRAM"/ { col = 1 }
          /OMCPill .*label: "GPU"/ { device = 1 }
          END { exit !(!bad && cpu && vram == 2 && col && device) }' "$window"
+  # The window is created with the bar and stays loaded: nothing in it may
+  # tick while it is closed.
+  check_run "window: no timer runs unconditionally while it is closed" \
+    awk '/^ *Timer \{/ { timer = 1; n++ }
+         timer && /running: true/ { bad = 1 }
+         timer && /\}/ && !/\{/ { timer = 0 }
+         END { exit !(n && !bad) }' "$window"
 fi
 
 finish

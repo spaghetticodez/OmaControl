@@ -175,7 +175,7 @@ PanelWindow {
   readonly property string subtitleText: root.subtitles[root.subtitleIdx % root.subtitles.length]
   Timer {
     interval: 5000
-    running: true
+    running: root.open
     repeat: true
     onTriggered: root.subtitleIdx++
   }
