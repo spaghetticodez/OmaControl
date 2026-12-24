@@ -56,19 +56,18 @@ log_block() {
 TMP=$(mktemp /tmp/omc_rules.XXXXXX)
 KFILE=$(mktemp /tmp/omc_killed.XXXXXX)
 EFILE=$(mktemp /tmp/omc_errors.XXXXXX)
-PFILE=$(mktemp /tmp/omc_pfile.XXXXXX)
-trap 'rm -f "$TMP" "$KFILE" "$EFILE" "$LFILE" "$PFILE"' EXIT INT TERM
+trap 'rm -f "$TMP" "$KFILE" "$EFILE" "$LFILE"' EXIT INT TERM
 
 # One python pass parses the rules, applies the protected list and matches
 # app rules against /proc (comm OR the full exe basename: comm is cut to 15
 # characters). No per-process forks, so the bar can afford it every tick.
 # Deliberately no command-line matching: argv can merely mention a name.
 # Output lines: protected|<pattern>  app|<pattern>|<pid>|<name>
-python3 - "$RULES_FILE" "$SELF_DIR/protected-names" "$$" "${DRY_RUN:-0}" "${APPS_ONLY:-0}" "$KFILE" "$EFILE" >"$TMP" <<'PY'
+python3 -I - "$RULES_FILE" "$SELF_DIR/protected-names" "${DRY_RUN:-0}" "${APPS_ONLY:-0}" "$KFILE" "$EFILE" >"$TMP" <<'PY'
 import fnmatch, json, os, sys
 
-rules_path, prot_path, parent = sys.argv[1], sys.argv[2], sys.argv[3]
-dry, apps_only = sys.argv[4] == "1", sys.argv[5] == "1"
+rules_path, prot_path, dry_flag, apps_flag, done_path, error_path = sys.argv[1:]
+dry, apps_only = dry_flag == "1", apps_flag == "1"
 try:
     with open(rules_path) as f:
         data = json.load(f)
@@ -124,29 +123,42 @@ for r in rules:
 if not apps_only:
     sys.path.insert(0, os.path.dirname(prot_path))
     from service_masks import reconcile
-    with open(sys.argv[6], 'a') as done, open(sys.argv[7], 'a') as errors:
+    with open(done_path, 'a') as done, open(error_path, 'a') as errors:
         reconcile(services, protected, dry, done, errors)
 
 if apps and not dry:
-    skip = {"1", parent, str(os.getpid()), str(os.getppid())}
-    for pid in os.listdir("/proc"):
-        if not pid.isdigit() or pid in skip:
+    import signal, time
+    sys.path.insert(0, os.path.dirname(prot_path))
+    from process_targets import match, targets
+
+    # Keep a handle across the grace period: a reused PID must never receive
+    # the follow-up signal. Also recheck names in case the same task exec'd.
+    pending = []
+    for pid, hit, exe in targets(apps, protected):
+        try:
+            fd = os.pidfd_open(pid)
+        except ProcessLookupError:
+            continue
+        if match(pid, {hit}, protected) != (hit, exe):
+            os.close(fd)
             continue
         try:
-            with open("/proc/%s/comm" % pid) as f:
-                comm = f.read().rstrip("\n")
-        except OSError:
+            signal.pidfd_send_signal(fd, signal.SIGTERM)
+        except (ProcessLookupError, PermissionError):
+            os.close(fd)
             continue
-        try:
-            exe = os.path.basename(os.readlink("/proc/%s/exe" % pid))
-        except OSError:
-            exe = ""
-        hit = comm if comm in apps else (exe if exe in apps else "")
-        # Re-check the actual process: an unprotected rule name must not
-        # reach a protected process through its other name.
-        if not hit or protected(comm) or (exe and protected(exe)):
-            continue
+        pending.append((fd, pid, hit, exe))
         print("app|%s|%s|%s" % (hit, pid, clean(exe) or "unknown"))
+    if pending:
+        time.sleep(1)
+    for fd, pid, hit, exe in pending:
+        try:
+            if match(pid, {hit}, protected) == (hit, exe):
+                signal.pidfd_send_signal(fd, signal.SIGKILL)
+        except (ProcessLookupError, PermissionError):
+            pass
+        finally:
+            os.close(fd)
 PY
 if [ "$?" -ne 0 ]; then
   echo '{"killed":[],"errors":[{"error":"cannot process rules or mask state"}]}'
@@ -159,28 +171,11 @@ while IFS='|' read -r kind pattern pid name; do
       printf '%s\n' "{\"pattern\":\"$pattern\",\"error\":\"protected session process\"}" >>"$EFILE"
       ;;
     app)
-      printf '%s|%s|%s\n' "$pid" "$name" "$pattern" >>"$PFILE"
+      log_block "$pid" "$name" "$pattern"
+      printf '%s\n' "{\"pid\":$pid,\"name\":\"$name\",\"pattern\":\"$pattern\"}" >>"$KFILE"
       ;;
   esac
 done <"$TMP"
-
-# Reap collected app-match targets with a SIGTERM grace before SIGKILL:
-# a well-behaved app exits on TERM (a user kill, a rule, whatever), and only
-# survivors after the grace get the SIGKILL. Every target is logged and
-# reported, whether TERM or KILL ended it.
-if [ -z "$DRY_RUN" ] && [ -s "$PFILE" ]; then
-  while IFS='|' read -r pid name pat; do
-    [ -z "$pid" ] && continue
-    kill -TERM "$pid" 2>/dev/null
-  done <"$PFILE"
-  sleep 1
-  while IFS='|' read -r pid name pat; do
-    [ -z "$pid" ] && continue
-    [ -d "/proc/$pid" ] && kill -KILL "$pid" 2>/dev/null
-    log_block "$pid" "$name" "$pat"
-    printf '%s\n' "{\"pid\":$pid,\"name\":\"$name\",\"pattern\":\"$pat\"}" >>"$KFILE"
-  done <"$PFILE"
-fi
 
 # Flush audit rows through the parameterized writer (one transaction).
 if [ -s "$LFILE" ]; then

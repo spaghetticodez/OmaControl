@@ -105,15 +105,15 @@ case "$ACTION" in
     [ -n "$PIDS" ] && kill -CONT $PIDS 2>/dev/null
     log_event "user_resume" "Resumed $NAME"
     ;;
-  fast)
-    PIDS=$(sh "$(dirname "$0")/match-pids.sh" "$NAME")
-    [ -n "$PIDS" ] && renice -n -5 -p $PIDS >/dev/null 2>&1
-    log_event "user_priority" "Priority boost applied to $NAME"
-    ;;
-  slow)
-    PIDS=$(sh "$(dirname "$0")/match-pids.sh" "$NAME")
-    [ -n "$PIDS" ] && renice -n 5 -p $PIDS >/dev/null 2>&1
-    log_event "user_priority" "Priority drop applied to $NAME"
+  fast | slow)
+    PIDS=$(sh "$SELF_DIR/match-pids.sh" "$NAME") || exit 1
+    priority=5
+    [ "$ACTION" = fast ] && priority=-5
+    if [ -z "$PIDS" ] || ! renice -n "$priority" -p $PIDS >/dev/null 2>&1; then
+      echo "could not change priority for $NAME" >&2
+      exit 1
+    fi
+    log_event "user_priority" "Set nice value to $priority for $NAME"
     ;;
   disable)
     rules_set_state on || exit 1

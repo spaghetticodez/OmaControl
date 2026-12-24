@@ -35,7 +35,7 @@ DB="${OMCONTROL_DB:-$OMCONTROL_DATA_DIR/history.db}"
 
 usage() {
   sed -n '2,10p' "${BASH_SOURCE[0]}" | sed 's/^#   //; /^$/d'
-  exit 0
+  exit "${1:-0}"
 }
 
 require_int() {
@@ -432,8 +432,12 @@ shell_pid() {
 do_app() {
   local action="${1:-toggle}"
   local pid
-  pid=$(shell_pid)
-  [ -n "$pid" ] || { echo "omarchy shell not running" >&2; exit 1; }
+  case "$action" in
+    open|close|toggle|tab)
+      pid=$(shell_pid)
+      [ -n "$pid" ] || { echo "omarchy shell not running" >&2; exit 1; }
+      ;;
+  esac
   case "$action" in
     open) qs ipc --pid "$pid" call davedes.omcontrol openApp ;;
     close) qs ipc --pid "$pid" call davedes.omcontrol closeApp ;;
@@ -461,5 +465,5 @@ case "$cmd" in
   alert-prefs) do_alert_prefs "$@" ;;
   app) do_app "$@" ;;
   "") usage ;;
-  *) echo "unknown command: $cmd" >&2; usage ;;
+  *) echo "unknown command: $cmd" >&2; usage 1 >&2 ;;
 esac

@@ -172,6 +172,88 @@ mkdir "$AA/rules.json.tmp"
 rules_cli rm agetty
 check_eq "rules: propagate failed write" 1 "$?"
 
+# Run with a private CLI and a deterministic absent shell, even on a desktop.
+mkdir -p "$T/cli/backend"
+cp "$ROOT/omcontrol" "$T/cli/"
+cp "$ROOT/backend/bootstrap.sh" "$T/cli/backend/"
+printf 'pgrep() { return 1; }\n' >>"$T/cli/backend/bootstrap.sh"
+printf '#!/bin/sh\nexit 42\n' >"$T/cli/backend/app-action.sh"
+chmod 700 "$T/cli/backend/app-action.sh"
+HOME="$T" OMCONTROL_DATA_DIR="$AA" "$T/cli/omcontrol" app enable omc-fixture >/dev/null 2>&1
+check_eq "CLI: non-IPC actions work without the shell" 42 "$?"
+HOME="$T" OMCONTROL_DATA_DIR="$AA" "$T/cli/omcontrol" bogus >/dev/null 2>&1
+check_eq "CLI: unknown command fails" 1 "$?"
+
+# Refused renice must not produce a success record. Only stubs are called.
+cp "$ROOT/backend/app-action.sh" "$ROOT/backend/protected.sh" "$ROOT/backend/protected-names" "$T/cli/backend/"
+printf 'renice() { return 1; }\n' >>"$T/cli/backend/bootstrap.sh"
+printf 'echo 99999999\n' >"$T/cli/backend/match-pids.sh"
+for action in fast slow; do
+  HOME="$T" OMCONTROL_DATA_DIR="$AA" OMCONTROL_DB="$AA/history.db" run_interp "$T/cli/backend/app-action.sh" "$action" omc-fixture >/dev/null 2>&1
+  check_eq "app-action: report failed $action" 1 "$?"
+done
+
+# A matching comm must not override protection of the executable or ancestors.
+cp -R "$ROOT/backend" "$T/guard"
+spawn_named "$T/omc-guard-$$"
+guard_pid=$!
+sleep 0.1
+basename "$(readlink "/proc/$guard_pid/exe")" >>"$T/guard/protected-names"
+check_eq "match: protected executable behind another comm" "" "$(run_interp "$T/guard/match-pids.sh" "omc-guard-$$")"
+kill "$guard_pid" 2>/dev/null
+wait "$guard_pid" 2>/dev/null
+if run_interp "$ROOT/backend/match-pids.sh" "$(cat /proc/$$/comm)" | grep -Fxq "$$"; then
+  fail "match: exclude ancestors"
+else
+  ok "match: exclude ancestors"
+fi
+
+# The process changes identity during the TERM grace period. It must survive.
+python3 - "$T" "$ENFORCE" <<'PY'
+import json, os, pathlib, subprocess, sys
+root = pathlib.Path(sys.argv[1])
+name = 'omc' + str(os.getpid())
+rules = root / 'grace.json'
+rules.write_text(json.dumps({'rules': [{'action': 'disable', 'enabled': True, 'pattern': name}]}))
+child = subprocess.Popen([sys.executable, '-c', '''
+import pathlib, signal, sys
+comm = pathlib.Path('/proc/self/comm')
+signal.signal(signal.SIGTERM, lambda *_: comm.write_text('omc-renamed'))
+comm.write_text(sys.argv[1])
+print('ready', flush=True)
+while True:
+    signal.pause()
+''', name], stdout=subprocess.PIPE)
+try:
+    assert child.stdout.readline() == b'ready\n'
+    env = dict(os.environ, HOME=str(root), OMCONTROL_DATA_DIR=str(root),
+               OMCONTROL_RULES=str(rules), OMCONTROL_DB=str(root / 'grace.db'))
+    out = subprocess.check_output(['sh', sys.argv[2], '--apps'], env=env, timeout=8)
+    assert [r['pid'] for r in json.loads(out)['killed']] == [child.pid]
+    assert child.poll() is None and pathlib.Path(f'/proc/{child.pid}/comm').read_text().strip() == 'omc-renamed'
+finally:
+    if child.poll() is None:
+        child.kill()
+    child.wait()
+# A stubborn target that still matches must not escape escalation.
+child = subprocess.Popen([sys.executable, '-c', '''
+import pathlib, signal, sys
+signal.signal(signal.SIGTERM, signal.SIG_IGN)
+pathlib.Path('/proc/self/comm').write_text(sys.argv[1])
+print('ready', flush=True)
+signal.pause()
+''', name], stdout=subprocess.PIPE)
+try:
+    assert child.stdout.readline() == b'ready\n'
+    subprocess.check_output(['sh', sys.argv[2], '--apps'], env=env, timeout=8)
+    assert child.wait(timeout=2) == -9
+finally:
+    if child.poll() is None:
+        child.kill()
+    child.wait()
+PY
+check_eq "enforce: recheck the match before escalation" 0 "$?"
+
 # --- kill-on-launch (--apps, as the bar runs it every tick) ------------------
 # A throwaway process under a unique name is the only possible target.
 spawn_named "$T/omc-blocktest"

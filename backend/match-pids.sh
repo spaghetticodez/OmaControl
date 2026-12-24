@@ -11,17 +11,17 @@ SELF_DIR=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 # matching should use everywhere (enforce.sh, app-action.sh).
 NAME="$1"
 [ -n "$NAME" ] || exit 0
-for d in /proc/[0-9]*; do
-  [ -d "$d" ] || continue
-  pid=${d#/proc/}
-  # Never PID 1, whatever it is called.
-  [ "$pid" = 1 ] && continue
-  IFS= read -r comm <"$d/comm" 2>/dev/null || continue
-  if [ "$comm" = "$NAME" ]; then
-    echo "$pid"
-    continue
-  fi
-  exe=$(readlink "$d/exe" 2>/dev/null)
-  [ -n "$exe" ] || continue
-  [ "${exe##*/}" = "$NAME" ] && echo "$pid"
-done
+python3 -I - "$SELF_DIR" "$NAME" <<'PY'
+import fnmatch, pathlib, sys
+sys.path.insert(0, sys.argv[1])
+from process_targets import targets
+
+with (pathlib.Path(sys.argv[1]) / 'protected-names').open() as f:
+    patterns = [s.strip() for s in f if s.strip() and not s.lstrip().startswith('#')]
+
+def protected(name):
+    return not patterns or any(fnmatch.fnmatchcase(name, p) for p in patterns)
+
+for pid, _, _ in targets({sys.argv[2]}, protected):
+    print(pid)
+PY
