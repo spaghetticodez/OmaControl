@@ -38,12 +38,15 @@ case "$ACTION" in
     ;;
 esac
 
+LOG_NAME=$(printf '%s' "$NAME" | tr -d '\000-\037\177')
+
 log_event() {
   type="$1" msg="$2" now=""
   [ -f "$DB" ] || return 0
   now=$(date +%s)
   # Publisher is resolved from app_meta inside sql-ins.py (bound params).
-  printf 'event\t%s\t%s\t%s\t\t%s\t0\n' "$now" "$type" "$NAME" "$msg" |
+  # Rows are tab-separated lines and a file name may hold tabs or newlines.
+  printf 'event\t%s\t%s\t%s\t\t%s\t0\n' "$now" "$type" "$LOG_NAME" "$msg" |
     OMCONTROL_DB="$DB" python3 "$(dirname "$0")/sql-ins.py" 2>/dev/null
 }
 
@@ -80,7 +83,7 @@ PY
 }
 
 if [ -n "${REFUSED:-}" ]; then
-  log_event "user_refused" "Refused to $ACTION $NAME: protected session process"
+  log_event "user_refused" "Refused to $ACTION $LOG_NAME: protected session process"
   exit 2
 fi
 
@@ -88,22 +91,22 @@ case "$ACTION" in
   kill)
     PIDS=$(sh "$(dirname "$0")/match-pids.sh" "$NAME")
     [ -n "$PIDS" ] && kill -TERM $PIDS 2>/dev/null
-    log_event "user_kill" "Terminated $NAME"
+    log_event "user_kill" "Terminated $LOG_NAME"
     ;;
   killall)
     PIDS=$(sh "$(dirname "$0")/match-pids.sh" "$NAME")
     [ -n "$PIDS" ] && kill -KILL $PIDS 2>/dev/null
-    log_event "user_kill" "Force-killed $NAME"
+    log_event "user_kill" "Force-killed $LOG_NAME"
     ;;
   stop)
     PIDS=$(sh "$(dirname "$0")/match-pids.sh" "$NAME")
     [ -n "$PIDS" ] && kill -STOP $PIDS 2>/dev/null
-    log_event "user_pause" "Paused $NAME"
+    log_event "user_pause" "Paused $LOG_NAME"
     ;;
   cont)
     PIDS=$(sh "$(dirname "$0")/match-pids.sh" "$NAME")
     [ -n "$PIDS" ] && kill -CONT $PIDS 2>/dev/null
-    log_event "user_resume" "Resumed $NAME"
+    log_event "user_resume" "Resumed $LOG_NAME"
     ;;
   fast | slow)
     PIDS=$(sh "$SELF_DIR/match-pids.sh" "$NAME") || exit 1
@@ -113,17 +116,17 @@ case "$ACTION" in
       echo "could not change priority for $NAME" >&2
       exit 1
     fi
-    log_event "user_priority" "Set nice value to $priority for $NAME"
+    log_event "user_priority" "Set nice value to $priority for $LOG_NAME"
     ;;
   disable)
     rules_set_state on || exit 1
     PIDS=$(sh "$(dirname "$0")/match-pids.sh" "$NAME")
     [ -n "$PIDS" ] && kill -KILL $PIDS 2>/dev/null
-    log_event "user_disable" "Disabled $NAME (blocked from launching)"
+    log_event "user_disable" "Disabled $LOG_NAME (blocked from launching)"
     ;;
   enable)
     rules_set_state off || exit 1
-    log_event "user_enable" "Re-enabled $NAME"
+    log_event "user_enable" "Re-enabled $LOG_NAME"
     ;;
   *)
     echo "unknown action: $ACTION" >&2

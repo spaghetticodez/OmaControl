@@ -387,4 +387,15 @@ printf 'wireplumber.service\n--bad.service\n' >"$tracked"
 services
 check_run "services: never act on protected or invalid tracker entries" test ! -s "$S/calls"
 
+# A file name may hold tabs and newlines; the audit log is tab-separated rows.
+L="$T/logname"
+mkdir "$L"
+(. "$ROOT/backend/schema.sh" && schema_repair "$L/history.db" "$L")
+FORGED=$(printf 'omc-x\tPublisher\nprivacy\t1\tstart\tcamera\tZoom\t1')
+HOME="$T" OMCONTROL_DATA_DIR="$L" OMCONTROL_RULES="$L/rules.json" OMCONTROL_DB="$L/history.db" \
+  run_interp "$ROOT/backend/app-action.sh" enable "$FORGED" >/dev/null 2>&1
+check_eq "audit log: a name with tabs and newlines stays one row in its own field" \
+  "1|0|omc-xPublisherprivacy1startcameraZoom1|Unknown" \
+  "$(sqlite3 "$L/history.db" "SELECT (SELECT count(*) FROM events), (SELECT count(*) FROM privacy_events), app, publisher FROM events;")"
+
 finish
