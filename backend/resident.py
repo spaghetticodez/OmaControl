@@ -6,7 +6,8 @@ this process alive and writes "tick\\n" to its stdin; each request runs the
 unchanged collect.sh once and answers with one line: its JSON on one line,
 or `null` when the tick produced nothing (lock held elsewhere, failed
 write). What stays resident is only what was expensive to start every poll:
-the Python process sampler and, on NVIDIA, an NVML handle. History, events,
+the Python process sampler (whose /proc pass also lists the running program
+names, sparing collect.sh a ps scan) and, on NVIDIA, an NVML handle. History, events,
 retention, rules and every SQLite write remain in collect.sh.
 
 No socket, no listener, no arguments from the peer: the only accepted
@@ -105,7 +106,8 @@ class Worker:
         with open(os.path.join(run, '.omc_ps.%d' % pid), 'w') as out:
             if self.sampler.sample(os.path.join(run, 'proc.state'),
                                    os.path.join(run, '.omc_proc_io_rate.%d' % pid), 20,
-                                   os.path.join(run, '.omc_psi.%d' % pid), out):
+                                   os.path.join(run, '.omc_psi.%d' % pid), out,
+                                   os.path.join(run, '.omc_names.%d' % pid)):
                 raise OSError('sampler')
         line = self.gpu_line()
         return ('%d %s\n' % (round(1000 * (time.process_time() - begin)), line)).encode('ascii')

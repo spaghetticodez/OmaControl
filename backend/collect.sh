@@ -82,12 +82,14 @@ NET_STATE_NEW="$RUN/net.state.new.$$"
 NETPROCS_FILE="$RUN/.omc_netprocs.$$"
 CUR_NAMES="$RUN/.cur_names_min.$$"
 PROMOTE="$RUN/.promote.$$"
+NAMES_FILE="$RUN/.omc_names.$$"
 # Keep the replacement for durable apps_seen on its own filesystem for rename.
 cleanup() {
   rm -f -- "$CPU_PRE" "$CPU_POST" "$DS_PRE" "$DS_POST" "$NET_CUR" "$DISKIO" \
     "$PS_FILE" "$PROC_IO_RATE" "$PROC_SWAP" "$NET_STATE_NEW" "$NETPROCS_FILE" \
     "$CUR_NAMES" "$PROMOTE" "$DATA_DIR/.seen.$$" "$RUN/gpu0.xml.tmp.$$" \
-    "$RUN/gpu.info.tmp.$$" "$RUN/gpu.procs.tmp.$$" "$RUN/proc.live.tmp.$$" "$RUN/.omc_psi.$$"
+    "$RUN/gpu.info.tmp.$$" "$RUN/gpu.procs.tmp.$$" "$RUN/proc.live.tmp.$$" "$RUN/.omc_psi.$$" \
+    "$NAMES_FILE"
 }
 trap cleanup EXIT
 trap 'exit 1' INT TERM
@@ -101,7 +103,8 @@ trap 'exit 1' INT TERM
 #
 # Under backend/resident.py (OMC_RESIDENT=1) that worker already has the
 # sampler loaded: name the run dir on stdout, and it writes the same three
-# files for this pid, then answers "<its CPU ms> [<GPU CSV from NVML>]". No
+# files for this pid (plus the running program names, see new-app detection
+# below), then answers "<its CPU ms> [<GPU CSV from NVML>]". No
 # answer fails the tick; the bar falls back to starting this script directly.
 WORK_MS=0 FAST_GPU="" ENGINE=oneshot
 if [ "${OMC_RESIDENT:-}" = 1 ]; then
@@ -738,7 +741,7 @@ if [ "$PROC_MIN" -gt "$_v" ]; then
   omc_prune_launches "$((NOW - 1209600))" || exit 1
   # Prune stale temp files from past invocations that got killed mid-run.
   find "$DATA_DIR" "$RUN" -maxdepth 1 -type f -mmin +30 -regextype posix-extended \
-    -regex '.*/(\.omc_(cpu_pre|cpu_post|disk_pre|disk_post|net_cur|diskio|ps|psi|proc_io_rate|proc_swap|netprocs)|\.(cur_names_min|promote|seen)|net\.state\.new|(gpu0\.xml|gpu\.info|gpu\.procs|proc\.live|\.omc_netprocs_base)\.tmp)\.[0-9]+' \
+    -regex '.*/(\.omc_(cpu_pre|cpu_post|disk_pre|disk_post|net_cur|diskio|ps|psi|names|proc_io_rate|proc_swap|netprocs)|\.(cur_names_min|promote|seen)|net\.state\.new|(gpu0\.xml|gpu\.info|gpu\.procs|proc\.live|\.omc_netprocs_base)\.tmp)\.[0-9]+' \
     -delete 2>/dev/null
   PER_PROC_NET="1"
   if [ -f "$DATA_DIR/metrics_prefs.json" ] &&
@@ -847,16 +850,26 @@ NEWAPPS_LOG="$DATA_DIR/new_apps.log"
 
 # Userspace processes only: kernel threads are kthreadd (pid 2) and its
 # children, zombies have no cmdline. One ps call, no per-process forks.
-ps -eo pid=,ppid=,stat=,comm= 2>/dev/null | awk '
-  {
+# The resident worker has already listed exactly those names from its own
+# /proc pass (listed=1: one name per line), which spares the ps scan.
+app_names() {
+  awk -v listed="$1" '
+  listed { pid = ppid = 0; st = ""; name = $0; sub(/^[ \t]+/, "", name) }
+  !listed {
     pid = $1; ppid = $2; st = $3
     name = $0
     sub(/^[ \t]*[^ \t]+[ \t]+[^ \t]+[ \t]+[^ \t]+[ \t]*/, "", name)
-    sub(/[ \t]+$/, "", name)
   }
+  { sub(/[ \t]+$/, "", name) }
   name == "" || pid == 2 || ppid == 2 || st ~ /^Z/ || name ~ /^\[.*\]$/ { next }
   name ~ /^(sh|bash|zsh|dash|fish|ps|pgrep|grep|awk|sed|sleep|cat|head|tail|true|false|tee|sort|uniq|comm|notify-send|omarchy-notification-send|xargs|find|rm|cp|mv|mkdir|dirname|basename|timeout|kworker.*|kthreadd|ksoftirqd|kswapd|kcompactd|khugepaged|kblockd|kdevtmpfs|khelper|writeback|jbd2|kcryptd|dmcrypt_write|oom_reaper|migration|watchdog|cpuhp|rcu|scsi_|usb_|irq\/|ata_|xfs-|btrfs-|flush-|events_unbound|netns|kauditd|systemd-udevd)$/ { next }
-  { print name }' | sort -u | OMC_SEEN="$SEEN_FILE" OMC_CAND="$CAND_FILE" OMC_PROMOTE="$PROMOTE" awk '
+  { print name }'
+}
+if [ -s "$NAMES_FILE" ]; then
+  app_names 1 <"$NAMES_FILE"
+else
+  ps -eo pid=,ppid=,stat=,comm= 2>/dev/null | app_names 0
+fi | sort -u | OMC_SEEN="$SEEN_FILE" OMC_CAND="$CAND_FILE" OMC_PROMOTE="$PROMOTE" awk '
   BEGIN {
     seenf = ENVIRON["OMC_SEEN"]; candf = ENVIRON["OMC_CAND"]; promote = ENVIRON["OMC_PROMOTE"]
     while ((getline l < seenf) > 0) seen[l] = 1

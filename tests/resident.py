@@ -1,9 +1,10 @@
 """Resident collector worker against private fixtures. Never the live data,
 run dir, desktop session or a real GPU driver.
 
-usage: resident.py parity|faults|gpu|shell   (OMCONTROL_DATA_DIR = an empty temp dir)
+usage: resident.py parity|faults|names|gpu|shell   (OMCONTROL_DATA_DIR = an empty temp dir)
 """
 import contextlib
+import ctypes
 import fcntl
 import importlib.util
 import json
@@ -208,6 +209,69 @@ def faults():
     print('lock and write failures, update on disk, older collector, sampler failure, deadline and reply cap')
 
 
+def fake(pid, comm, state=b'S', ppid=1):
+    entry = PROC.parent / str(pid)
+    entry.mkdir()
+    (entry / 'stat').write_bytes(b'%d (%s) %s %d 1 1 0 -1 0 0 0 0 0 0 0 0 0 20 0 1 0 99 0 1024\n' % (pid, comm, state, ppid))
+    (entry / 'status').write_text('VmSwap: 0 kB\n')
+    (entry / 'io').write_text('read_bytes: 0\nwrite_bytes: 0\n')
+
+
+def names():
+    """New-app detection from the worker's own /proc pass instead of ps."""
+    odd = b'omc\xc3\xa9\xff t'  # valid UTF-8, an invalid byte, a space
+    child = os.fork()
+    if child == 0:
+        ctypes.CDLL(None).prctl(15, odd, 0, 0, 0)  # PR_SET_NAME
+        time.sleep(60)
+        os._exit(0)
+    try:
+        time.sleep(0.2)
+        launched = lambda data: sorted(app['name'] for app in data['new_apps'])
+        # One-shot: real ps, real processes. Seen once, then a new app.
+        assert 'omc??? t' not in launched(stock())
+        assert 'omc??? t' in launched(stock()), 'ps prints such a name differently here'
+    finally:
+        os.kill(child, 9)
+        os.waitpid(child, 0)
+
+    fake(5000004, b'omc-fresh-app')
+    fake(5000005, b'Demo  App')  # a second process of a known name
+    fake(5000006, b'kfixture', ppid=2)  # kernel thread
+    fake(2, b'kthreadd', ppid=0)
+    fake(5000007, b'gone-app', state=b'Z')
+    fake(5000008, b'sleep')  # helper names never count
+    fake(5000009, odd + b'2')
+    worker = start()
+    first = ask(worker)
+    # First sight of the fixture names: candidates, nothing promoted yet.
+    assert first['collector_engine'] == 'resident' and first['new_apps'] == [], launched(first)[:3]
+    assert len(first['processes']) == 8 and '\ufffd' in json.dumps(first['processes'], ensure_ascii=False)
+    assert launched(ask(worker)) == ['Demo  App', 'omc-fresh-app', 'omc??? t2']
+    assert ask(worker)['new_apps'] == []
+    seen = (HOME / 'apps_seen').read_text().split('\n')
+    assert 'omc-fresh-app' in seen and 'omc??? t' in seen and not {'kfixture', 'kthreadd', 'gone-app', 'sleep'} & set(seen)
+    with contextlib.closing(sqlite3.connect(HOME / 'history.db')) as db:
+        logged = [r[0] for r in db.execute("select app from events where msg like 'App started:%' order by app")]
+    assert logged.count('omc-fresh-app') == 1 and logged.count('omc??? t2') == 1, len(logged)
+    assert ended(worker) == 0
+    assert not [p.name for p in (HOME / 'run').iterdir() if p.name.rsplit('.', 1)[-1].isdigit()]
+
+    # A worker that lists no names (older, or nothing to list): ps as before.
+    plain = copy('plain')
+    text = (plain / 'resident.py').read_text()
+    listing = "os.path.join(run, '.omc_names.%d' % pid)"
+    assert text.count(listing) == 1
+    (plain / 'resident.py').write_text(text.replace(listing, 'None'))
+    (HOME / 'apps_seen').unlink()
+    worker = start(plain)
+    assert ask(worker)['collector_engine'] == 'resident'
+    candidates = (HOME / 'run/apps_cand').read_text().split('\n')
+    assert 'python3' in candidates and 'omc-fresh-app' not in candidates
+    assert ended(worker) == 0
+    print('names from the worker: userspace only, helpers filtered, ps spelling, once per app; ps without a list')
+
+
 class FakeNvml:
     """Just the calls nvml.py makes; byref arguments expose the target as _obj."""
     def __init__(self):
@@ -340,4 +404,4 @@ def shell():
 
 
 if __name__ == '__main__':
-    {'parity': parity, 'faults': faults, 'gpu': gpu, 'shell': shell}[sys.argv[1]]()
+    {'parity': parity, 'faults': faults, 'names': names, 'gpu': gpu, 'shell': shell}[sys.argv[1]]()

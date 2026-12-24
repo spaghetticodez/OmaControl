@@ -6,7 +6,7 @@ spiked ranks low and one that was busy hours ago ranks high. This samples
 like top instead: per-process CPU-time and I/O deltas between collector
 ticks, from one pass over /proc.
 
-usage: proc-sample.py STATE_FILE IO_RATE_OUT [TOP_N]
+usage: proc-sample.py STATE_FILE IO_RATE_OUT [TOP_N [PSI_OUT]]
 
 stdout       TOP_N lines "pid pcpu pmem comm", highest live CPU first.
              pcpu is % of one core (the ps unit; collect.sh divides by the
@@ -29,6 +29,8 @@ HZ = os.sysconf("SC_CLK_TCK")
 PAGE = os.sysconf("SC_PAGE_SIZE")
 MAX_GAP = 30.0
 SETTLE = 0.2
+# A name as `ps -o comm` prints it under LC_ALL=C: other bytes become "?".
+PS_SPELLING = bytes(b if 32 <= b < 127 else 63 for b in range(256))
 
 
 def clock():
@@ -76,8 +78,12 @@ def read_io(pid):
         return None
 
 
-def snapshot():
-    """{(pid, starttime): (comm, cpu_ticks, rss_pages, io_bytes|None)}"""
+def snapshot(apps=None):
+    """{(pid, starttime): (comm, cpu_ticks, rss_pages, io_bytes|None)}
+
+    apps, when a set, also gets the name of every userspace process that is
+    not a zombie (kernel threads are kthreadd, pid 2, and its children), in
+    ps spelling: what collect.sh otherwise asks ps for."""
     snap = {}
     try:
         names = os.listdir(PROC)
@@ -95,7 +101,8 @@ def snapshot():
         if lp < 0 or rp < lp:
             continue
         # The name is any bytes its process chose (prctl), not always UTF-8.
-        comm = data[lp + 1:rp].decode("utf-8", "replace")
+        raw = data[lp + 1:rp]
+        comm = raw.decode("utf-8", "replace")
         rest = data[rp + 2:].decode("ascii", "replace").split()
         try:
             # stat fields 14 utime, 15 stime, 22 starttime, 24 rss (1-based)
@@ -104,6 +111,8 @@ def snapshot():
             rss = int(rest[21])
         except (IndexError, ValueError):
             continue
+        if apps is not None and rest[0] != "Z" and pid != "2" and rest[1] != "2":
+            apps.add(raw.translate(PS_SPELLING).decode("ascii"))
         snap[(pid, start)] = (comm, ticks, rss, read_io(pid))
     return snap
 
@@ -149,8 +158,9 @@ def main():
                   sys.argv[4] if len(sys.argv) > 4 else None, sys.stdout)
 
 
-def sample(state_path, io_out, top_n, psi_out, out):
-    """One tick. Also called in-process by resident.py, once per poll."""
+def sample(state_path, io_out, top_n, psi_out, out, names_out=None):
+    """One tick. Also called in-process by resident.py, once per poll; only
+    there names_out is set: one running program name per line, sorted."""
     if psi_out:
         # Only numeric values or JSON null reach the shell. No extra interpreter.
         with open(psi_out, 'w') as f:
@@ -159,17 +169,23 @@ def sample(state_path, io_out, top_n, psi_out, out):
 
     prev_t, prev = load_state(state_path)
     now = clock()
-    cur = snapshot()
+    names = set() if names_out else None
+    cur = snapshot(names)
     dt = now - prev_t if prev_t is not None else -1.0
     if not prev or dt <= 0 or dt > MAX_GAP:
         # No usable baseline: measure a short live window instead.
         prev = {k: (v[1], v[3]) for k, v in cur.items()}
         t0 = time.monotonic()
         time.sleep(SETTLE)
-        cur = snapshot()
+        if names:
+            names.clear()
+        cur = snapshot(names)
         dt = max(time.monotonic() - t0, 0.001)
         now = clock()
     save_state(state_path, now, cur)
+    if names_out:
+        with open(names_out, "w") as f:
+            f.write("".join(name + "\n" for name in sorted(names)))
 
     total = mem_total_bytes()
     rows = []
