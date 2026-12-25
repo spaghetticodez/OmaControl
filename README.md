@@ -41,7 +41,12 @@ PSI `some` 10-second averages, not utilization. The live reading updates on
 each poll; history keeps one snapshot per minute for 24 hours. An em dash
 means unavailable. Pressure is system-wide, not attributed to specific apps.
 
-The collector shows approximate CPU and elapsed milliseconds per poll,
+Activity has one **Health** chip, right of the pressure pills. It reads
+`Health · OK`, or names the problem in amber or red. A click opens a panel
+with every fan, every drive and the collector's cost; a click elsewhere or
+Escape closes it.
+
+The collector row shows approximate CPU and elapsed milliseconds per poll,
 including completed helpers, not the cost of the whole shell. `omcontrol
 status --json` exposes `psi`, `collector_cpu_ms`, `collector_wall_ms` and
 `collector_engine` when a fresh sample is available.
@@ -53,20 +58,21 @@ linux-omarchy, NVIDIA utilities, Hyprland and Quickshell are recorded.
 
 **Drive health** is read once an hour from UDisks, when it is already
 running: the SMART verdict of each fixed drive, bad sectors or media errors,
-and NVMe wear. Activity shows one line, for example `Drives · 2 healthy ·
-wear up to 4%`. A drive that starts reporting a failure turns the line red,
+and NVMe wear, listed per drive in the Health panel. A drive that starts
+reporting a failure turns the chip red (`Drive failing · <model> · <why>`),
 is logged as an event and raises one critical notification (none when alerts
 are switched off). Serial numbers are not read. `omcontrol status --json`
 lists the drives under `drives`.
 
 **Fans** are read once a minute from the kernel's hwmon sensors
 (`/sys/class/hwmon/*/fan*_input`), when the board's sensor driver is loaded.
-Activity shows one line, for example `Fans · 4 running · 850–1840 rpm`. Only
-fans seen spinning since boot count, so empty headers stay out of it. A fan
-that was spinning and then reads 0 twice in a row turns the line amber (`Fan
-stopped · fan2`); there is no event or notification, because some fans stop
+The Health panel lists each fan with its speed. Only fans seen spinning
+since boot count, so empty headers stay out of it. A fan that was spinning
+and then reads 0 twice in a row turns the chip amber (`Fan stopped ·
+fan2`); there is no event or notification, because some fans stop
 on purpose at low temperature. `omcontrol status --json` lists each fan
-under `fans`. Without a sensor driver the line is absent. To name a fan,
+under `fans`. Without a sensor driver the panel has no Fans section. To name
+a fan,
 add `fanNames` to `barstats.json`, keyed by sensor chip and channel:
 `printf '{"fanNames":{"nct6687/2":"Pump"}}' | backend/prefs.py merge`.
 

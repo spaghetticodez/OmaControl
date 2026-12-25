@@ -186,6 +186,7 @@ PanelWindow {
   property var drillProcs: null
   property real drillTs: 0
   property var rangeSummary: null
+  property bool healthOpen: false
   property var filteredProcs: []
   property bool sampleProcRunning: false
   property var filteredApps: []
@@ -1370,6 +1371,7 @@ PanelWindow {
     root.loadProcDetail(root.detailApp ? root.detailApp.name : "")
   }
   onOpenChanged: {
+    root.healthOpen = false
     if (root.open) {
       if (!root.sampleProcRunning) {
         root.sampleProcRunning = true
@@ -1380,6 +1382,7 @@ PanelWindow {
     }
   }
   onActiveTabChanged: {
+    root.healthOpen = false
     if (root.activeTab === 2) root.alertsSeenTs = Math.floor(Date.now() / 1000)
     if (root.activeTab === 3) root.eventSeenTs = Math.floor(Date.now() / 1000)
     if (root.activeTab === 4 && !root.barPrefsLoaded) {
@@ -1552,48 +1555,18 @@ PanelWindow {
               }
             }
           }
-          Text {
-            textFormat: Text.PlainText
-            id: drivesLine
-            readonly property var drives: Model.driveSummary(root.sample.drives)
+          OMCPill {
+            id: healthChip
+            // Fans, drives and collector cost behind one chip; its panel opens on click.
+            readonly property var health: Model.healthSummary(root.sample)
+            visible: !root.compact
             anchors.right: parent.right
             anchors.verticalCenter: pressureRow.verticalCenter
-            visible: !root.compact && text !== ""
-            font.family: root.contentFontFamily
-            font.pixelSize: Style.font.caption
-            color: drives.level === "danger" ? root.urgent : drives.level === "warn" ? root.warn : root.dim2
-            text: drives.text
-          }
-          Text {
-            textFormat: Text.PlainText
-            id: fansLine
-            readonly property var fans: Model.fanSummary(root.sample.fans)
-            anchors.right: drivesLine.visible ? drivesLine.left : parent.right
-            anchors.rightMargin: drivesLine.visible ? Style.space(16) : 0
-            anchors.verticalCenter: pressureRow.verticalCenter
-            visible: !root.compact && text !== ""
-            font.family: root.contentFontFamily
-            font.pixelSize: Style.font.caption
-            color: fans.level === "warn" ? root.warn : root.dim2
-            text: fans.text
-          }
-          Text {
-            textFormat: Text.PlainText
-            anchors.left: pressureRow.right
-            anchors.leftMargin: Style.space(16)
-            anchors.right: fansLine.visible ? fansLine.left : drivesLine.visible ? drivesLine.left : parent.right
-            anchors.rightMargin: fansLine.visible || drivesLine.visible ? Style.space(16) : 0
-            anchors.verticalCenter: pressureRow.verticalCenter
-            visible: !root.compact && width > 0
-            horizontalAlignment: Text.AlignRight
-            elide: Text.ElideRight
-            font.family: root.contentFontFamily
-            font.pixelSize: Style.font.caption
-            color: root.dim2
-            text: typeof root.sample.collector_cpu_ms === "number"
-                  ? "Collector · ~" + root.sample.collector_cpu_ms + " ms CPU / " + root.sample.collector_wall_ms + " ms elapsed"
-                    + (root.sample.collector_engine === "resident" ? " · resident" : "")
-                  : "Collector · —"
+            label: health.text
+            pillColor: health.level === "danger" ? root.urgent : health.level === "warn" ? root.warn : root.accent
+            idleColor: health.level === "danger" || health.level === "warn" ? pillColor : root.dim1
+            active: root.healthOpen
+            onChosen: root.healthOpen = !root.healthOpen
           }
           Text {
             textFormat: Text.PlainText
@@ -1816,6 +1789,100 @@ PanelWindow {
             }
           }
 
+          // ---- Health panel: one row per fan and drive, plus the collector's
+          // cost. Opened by the Health chip; a click anywhere else closes it.
+          Item {
+            id: healthPopup
+            visible: root.healthOpen && !root.compact
+            anchors.fill: parent
+            z: 150
+
+            MouseArea {
+              anchors.fill: parent
+              hoverEnabled: false
+              onClicked: root.healthOpen = false
+            }
+
+            Shortcut {
+              sequence: "Escape"
+              enabled: root.healthOpen
+              onActivated: root.healthOpen = false
+            }
+
+            Rectangle {
+              anchors.right: parent.right
+              y: healthChip.y + healthChip.height + Style.space(6)
+              width: Math.min(parent.width, Style.space(360))
+              height: hpCol.height + Style.space(24)
+              radius: Style.space(14)
+              color: root.surface
+              border.width: 1
+              border.color: root.surfaceBorder
+
+              MouseArea { anchors.fill: parent }  // clicks inside stay inside
+
+              Column {
+                id: hpCol
+                anchors.top: parent.top
+                anchors.left: parent.left
+                anchors.right: parent.right
+                anchors.margins: Style.space(12)
+                spacing: Style.space(2)
+
+                Repeater {
+                  model: healthChip.health.rows
+                  delegate: Item {
+                    id: hpRow
+                    required property var modelData
+                    readonly property bool head: !!modelData.head
+                    width: hpCol.width
+                    height: Style.space(hpRow.head ? 26 : 20)
+                    Text {
+                      textFormat: Text.PlainText
+                      visible: hpRow.head
+                      anchors.left: parent.left
+                      anchors.bottom: parent.bottom
+                      anchors.bottomMargin: Style.space(2)
+                      text: hpRow.modelData.head || ""
+                      color: root.fg
+                      font.family: root.contentFontFamily
+                      font.pixelSize: Style.font.caption
+                      font.bold: true
+                    }
+                    Text {
+                      textFormat: Text.PlainText
+                      id: hpName
+                      visible: !hpRow.head
+                      anchors.left: parent.left
+                      anchors.verticalCenter: parent.verticalCenter
+                      width: Math.min(implicitWidth, parent.width * 0.5)
+                      text: hpRow.modelData.name || ""
+                      color: root.dim1
+                      font.family: root.contentFontFamily
+                      font.pixelSize: Style.font.caption
+                      elide: Text.ElideRight
+                    }
+                    Text {
+                      textFormat: Text.PlainText
+                      visible: !hpRow.head
+                      anchors.left: hpName.right
+                      anchors.leftMargin: Style.space(8)
+                      anchors.right: parent.right
+                      anchors.verticalCenter: parent.verticalCenter
+                      horizontalAlignment: Text.AlignRight
+                      text: hpRow.modelData.value || ""
+                      color: hpRow.modelData.level === "danger" ? root.urgent
+                           : hpRow.modelData.level === "warn" ? root.warn : root.fg
+                      font.family: root.contentFontFamily
+                      font.pixelSize: Style.font.caption
+                      elide: Text.ElideRight
+                    }
+                  }
+                }
+              }
+            }
+          }
+
           // ---- Dragged-range popup: aggregates the highlighted area for the
           // selected pill (CPU → top CPU apps, MEM → top memory apps, Net →
           // top transfer apps, etc.). Shown when the user drags a range on the
@@ -1834,6 +1901,7 @@ PanelWindow {
 
             Shortcut {
               sequence: "Escape"
+              enabled: root.rangeSummary !== null && !root.healthOpen
               onActivated: root.rangeSummary = null
             }
 
@@ -3051,6 +3119,9 @@ PanelWindow {
     property string label: ""
     property string value: ""
     property color pillColor: root.accent
+    // Label colour while neither selected nor hovered; a chip that reports
+    // a state (Health) shows it here.
+    property color idleColor: root.dim1
     property bool hovered: false
     signal chosen()
     radius: height / 2
@@ -3077,7 +3148,7 @@ PanelWindow {
       visible: pill.value === ""
       anchors.centerIn: parent
       text: pill.label
-      color: pill.active ? root.onColor(pill.pillColor) : (pill.hovered ? root.fg : root.dim1)
+      color: pill.active ? root.onColor(pill.pillColor) : (pill.hovered ? root.fg : pill.idleColor)
       font.family: root.contentFontFamily
       font.pixelSize: Style.font.subtitle
     }

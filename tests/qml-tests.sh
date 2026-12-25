@@ -39,15 +39,18 @@ for c in $(sed -n 's/^  component \([A-Za-z]*\):.*/\1/p' "$window"); do
 done
 check_eq "window: every inline component is used" "" "$unused"
 
-check_run "drives: the Activity line reads the drive summary, coloured by its level" \
-  awk '/Model.driveSummary\(root.sample.drives\)/ { summary = 1 }
-       /drives.level === "danger" \? root.urgent/ { colour = 1 }
-       END { exit !(summary && colour) }' "$window"
-check_run "fans: the Activity line reads the fan summary and sits left of the drives" \
-  awk '/Model.fanSummary\(root.sample.fans\)/ { summary = 1 }
-       /fans.level === "warn" \? root.warn/ { colour = 1 }
-       /anchors.right: fansLine.visible \? fansLine.left : drivesLine.visible/ { yield = 1 }
-       END { exit !(summary && colour && yield) }' "$window"
+check_run "health: one chip carries fans, drives and collector cost; its panel opens on click and closes on Escape, tab change and window close" \
+  awk '/readonly property var health: Model.healthSummary\(root.sample\)/ { summary = 1 }
+       /onChosen: root.healthOpen = !root.healthOpen/ { toggle = 1 }
+       /idleColor: health.level === "danger" \|\| health.level === "warn" \? pillColor : root.dim1/ { colour = 1 }
+       /visible: root.healthOpen && !root.compact/ { panel = 1 }
+       /model: healthChip.health.rows/ { rows = 1 }
+       /enabled: root.healthOpen$/ { esc = 1 }
+       /enabled: root.rangeSummary !== null && !root.healthOpen/ { other = 1 }
+       /^  on(Open|ActiveTab)Changed: \{/ { handler = 1; next }
+       handler { if (/root.healthOpen = false/) reset++; handler = 0 }
+       /drivesLine|fansLine|"Collector · /{ old = 1 }
+       END { exit !(summary && toggle && colour && panel && rows && esc && other && reset == 2 && !old) }' "$window"
 
 check_run "NET: process and app rows never substitute host traffic" \
   awk '/id: arNet$/ { app = 1 }
@@ -303,8 +306,30 @@ assert.equal(fs_([fan('fan1', 850), fan('fan2', 0)]), 'ok|Fans · 1 running · 8
 assert.equal(fs_([fan('fan1', 0)]), 'ok|Fans · 0 running');
 assert.equal(fs_([fan('fan1', 850), fan('Pump', 0, 'stopped')]), 'warn|Fan stopped · Pump');
 assert.equal(fs_([fan('fan1', 0, 'stopped'), fan('Pump', 0, 'stopped')]), 'warn|Fans stopped · fan1, Pump');
+const hs = s => { const h = Model.healthSummary(s); return h.level + '|' + h.text; };
+const rows = s => Model.healthSummary(s).rows.map(r => r.head ? '# ' + r.head : r.name + '=' + r.value + '/' + r.level);
+assert.equal(hs(undefined), 'ok|Health · no data');
+assert.deepEqual([...rows({})], []);
+const healthy = {fans: [fan('CPU', 850), fan('Pump', 1840)], drives: [d('ok', {wear_pct: 4, hours: 5774}), d('unknown', {name: 'Blind'})],
+                 collector_cpu_ms: 32, collector_wall_ms: 40, collector_engine: 'resident'};
+assert.equal(hs(healthy), 'ok|Health · OK');
+assert.deepEqual([...rows(healthy)], ['# Fans', 'CPU=850 rpm/ok', 'Pump=1840 rpm/ok',
+  '# Drives', 'Fast One=healthy · wear 4% · 5774 h/ok', 'Blind=no health data/ok',
+  '# Collector', 'Per poll · resident=~32 ms CPU · 40 ms elapsed/ok']);
+assert.equal(hs({fans: [fan('CPU', 850)]}), 'ok|Health · OK');
+assert.deepEqual([...rows({collector_cpu_ms: 90, collector_wall_ms: 120})], ['# Collector', 'Per poll=~90 ms CPU · 120 ms elapsed/ok']);
+const pumpDead = {fans: [fan('CPU', 850), fan('Pump', 0, 'stopped')], drives: [d('ok')]};
+assert.equal(hs(pumpDead), 'warn|Fan stopped · Pump');
+assert.equal(rows(pumpDead)[2], 'Pump=stopped/warn');
+const oldDrive = {fans: pumpDead.fans, drives: [d('warn', {name: 'Old', why: '3 bad sectors'})]};
+assert.equal(hs(oldDrive), 'warn|Drive warning · Old · 3 bad sectors');       // a drive outranks a fan on the chip
+assert.equal(rows(oldDrive)[4], 'Old=3 bad sectors/warn');
+const dying = {fans: pumpDead.fans, drives: [d('ok'), d('failing', {name: 'Dying', why: 'spare'})]};
+assert.equal(hs(dying), 'danger|Drive failing · Dying · spare');
+assert.equal(rows(dying)[5], 'Dying=spare/danger');
+assert.equal(rows(dying)[2], 'Pump=stopped/warn');                             // and the panel still shows both
 JS
-  check_eq "drives and fans: summaries name the worst drive and a stopped fan, healthy ones are counted" 0 "$?"
+  check_eq "health: chip names the worst drive or a stopped fan, the panel lists every fan and drive" 0 "$?"
   # The window is created with the bar and stays loaded: nothing in it may
   # tick while it is closed.
   check_run "window: no timer runs unconditionally while it is closed" \

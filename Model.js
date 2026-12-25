@@ -371,3 +371,38 @@ function fanSummary(fans) {
   return { text: "Fans · " + running + " running" + (running ? " · " + (lo === hi ? hi : lo + "–" + hi) + " rpm" : ""),
            level: "ok" }
 }
+
+// ---- health chip and its panel: fans, drives and the collector's own cost
+
+function healthSummary(sample) {
+  var s = sample || {}, fans = s.fans || [], drives = s.drives || [], rows = [], i
+  var fs = fanSummary(fans), ds = driveSummary(drives)
+  if (fans.length) {
+    rows.push({ head: "Fans" })
+    for (i = 0; i < fans.length; i++) {
+      var stopped = fans[i].status === "stopped"
+      rows.push({ name: fans[i].name, value: stopped ? "stopped" : fans[i].rpm + " rpm", level: stopped ? "warn" : "ok" })
+    }
+  }
+  if (drives.length) {
+    rows.push({ head: "Drives" })
+    for (i = 0; i < drives.length; i++) {
+      var d = drives[i]
+      var parts = [d.status === "ok" ? "healthy" : d.status === "failing" ? (d.why || "failing")
+                   : d.status === "warn" ? (d.why || "warning") : "no health data"]
+      if (typeof d.wear_pct === "number") parts.push("wear " + d.wear_pct + "%")
+      if (typeof d.hours === "number") parts.push(d.hours + " h")
+      rows.push({ name: d.name, value: parts.join(" · "),
+                  level: d.status === "failing" ? "danger" : d.status === "warn" ? "warn" : "ok" })
+    }
+  }
+  if (typeof s.collector_cpu_ms === "number") {
+    rows.push({ head: "Collector" })
+    rows.push({ name: s.collector_engine === "resident" ? "Per poll · resident" : "Per poll",
+                value: "~" + s.collector_cpu_ms + " ms CPU · " + s.collector_wall_ms + " ms elapsed", level: "ok" })
+  }
+  var level = ds.level === "danger" ? "danger" : (ds.level === "warn" || fs.level === "warn") ? "warn" : "ok"
+  var text = ds.level === "danger" || ds.level === "warn" ? ds.text : fs.level === "warn" ? fs.text
+           : (fans.length || drives.length) ? "Health · OK" : "Health · no data"
+  return { text: text, level: level, rows: rows }
+}
