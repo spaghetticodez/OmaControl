@@ -54,6 +54,8 @@ check_run "health: one chip carries fans, drives and collector cost; its panel o
 
 check_eq "events: a stopped critical fan has a title, a row label and an explanation" 3 \
   "$(grep -c '"system_fan"' "$window")"
+check_eq "events: corrected and uncorrected CPU errors have a title, a row label and an explanation each" "3 3" \
+  "$(grep -c '"system_mce"' "$window") $(grep -c '"system_mce_uc"' "$window")"
 
 check_run "NET: process and app rows never substitute host traffic" \
   awk '/id: arNet$/ { app = 1 }
@@ -338,6 +340,22 @@ assert.equal(hs({fans: crit.fans, drives: dying.drives}), 'danger|Drive failing 
 assert.equal(fs_(crit.fans), 'danger|Fan stopped · Pump');
 assert.equal(Model.eventRole('system_fan'), 'danger');
 assert.notEqual(Model.eventIcon('system_fan'), Model.eventIcon('unheard_of'));
+const when = new Date(2026, 11, 25, 16, 5), at = when.getTime() / 1000;      // local time, like the window
+assert.equal(Model.shortTime(at), '25 Dec 16:05');
+assert.equal(hs({mce: {corrected: 0, uncorrected: 0, day: 0}}), 'ok|Health · OK');
+assert.deepEqual([...rows({mce: {corrected: 0, uncorrected: 0, day: 0}})], ['# CPU errors', 'Corrected=none in 14 days/ok']);
+const errs = {fans: healthy.fans, mce: {corrected: 3, uncorrected: 0, day: 1, last_ts: at, last: 'CPU17 · bank 1'}};
+assert.equal(hs(errs), 'ok|Health · OK');                                      // corrected ones are counted, not flagged
+assert.deepEqual([...rows(errs)].slice(3), ['# CPU errors', 'Corrected=3 in 14 days · 1 in 24 h/ok', 'Last=25 Dec 16:05 · CPU17 · bank 1/ok']);
+assert.equal(rows({mce: {corrected: 2, uncorrected: 0, day: 0, last_ts: at, last: ''}})[1], 'Corrected=2 in 14 days/ok');
+const fatal = {fans: crit.fans, drives: dying.drives, mce: {corrected: 3, uncorrected: 1, day: 1, last_ts: at, last: 'CPU3 · bank 5'}};
+assert.equal(hs(fatal), 'danger|CPU error · 1 uncorrected');                    // outranks everything else
+assert.ok(rows(fatal).includes('Uncorrected=1 in 14 days/danger'));
+assert.deepEqual([...rows({mce: null})], []);
+assert.deepEqual([...rows({mce: {}})], []);
+assert.equal(Model.eventRole('system_mce'), 'info');
+assert.equal(Model.eventRole('system_mce_uc'), 'danger');
+assert.notEqual(Model.eventIcon('system_mce_uc'), Model.eventIcon('unheard_of'));
 JS
   check_eq "health: chip names the worst drive or a stopped fan, the panel lists every fan and drive" 0 "$?"
   # The window is created with the bar and stays loaded: nothing in it may

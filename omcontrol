@@ -76,7 +76,7 @@ do_status() {
     python3 -I - "$DB" "$now" "$SNIPS_DIR/backend" <<'PY'
 import json, os, sqlite3, sys
 sys.path.insert(0, sys.argv[3])
-from diagnostics import drive_state, fan_state, live_cost
+from diagnostics import drive_state, fan_state, live_cost, mce_state
 db, now = sys.argv[1], int(sys.argv[2])
 out = {"now": now, "db_path": db, **live_cost(os.environ['OMCONTROL_RUN_DIR'], now),
        "drives": drive_state(os.environ['OMCONTROL_RUN_DIR'], now),
@@ -92,6 +92,7 @@ except Exception:
     health = {}
 out["collector"] = health
 con = sqlite3.connect(f"file:{db}?mode=ro", uri=True)
+out["mce"] = mce_state(os.environ['OMCONTROL_RUN_DIR'], con, now)
 row = con.execute(
     "SELECT ts, cpu_pct, mem_used_mb, mem_total_mb, gpu_pct, gpu_temp, cpu_temp,"
     " proc_count, (SELECT count(*) FROM metrics),"

@@ -289,7 +289,7 @@ function parsePrivacy(text) {
 function eventRole(kind) {
   if (!kind) return "neutral"
   if (kind === "app_launch" || kind === "new_app") return "ok"
-  if (kind === "system_drive" || kind === "system_fan") return "danger"
+  if (kind === "system_drive" || kind === "system_fan" || kind === "system_mce_uc") return "danger"
   if (kind.indexOf("system_") === 0) return "info"
   if (kind === "app_exit") return "neutral"
   if (kind === "cpu_spike" || kind === "mem_spike") return "danger"
@@ -319,6 +319,7 @@ function eventIcon(kind) {
   if (kind === "system_update") return "\uf019"
   if (kind === "system_drive") return "\uf0a0"
   if (kind === "system_fan") return "\uf071"
+  if (kind === "system_mce" || kind === "system_mce_uc") return "\uf2db"
   if (kind === "app_launch" || kind === "new_app") return "\uf00a"
   if (kind === "app_exit") return "\uf2d8"
   if (kind === "cpu_spike" || kind === "mem_spike") return "\uf496"
@@ -377,7 +378,14 @@ function fanSummary(fans) {
            level: "ok" }
 }
 
-// ---- health chip and its panel: fans, drives and the collector's own cost
+// ---- health chip and its panel: fans, drives, CPU machine checks and the
+// collector's own cost
+
+function shortTime(ts) {
+  var d = new Date(ts * 1000), two = function(n) { return (n < 10 ? "0" : "") + n }
+  return d.getDate() + " " + ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"][d.getMonth()]
+         + " " + two(d.getHours()) + ":" + two(d.getMinutes())
+}
 
 function healthSummary(sample) {
   var s = sample || {}, fans = s.fans || [], drives = s.drives || [], rows = [], i
@@ -402,15 +410,29 @@ function healthSummary(sample) {
                   level: d.status === "failing" ? "danger" : d.status === "warn" ? "warn" : "ok" })
     }
   }
+  var mce = s.mce && typeof s.mce.corrected === "number" ? s.mce : null, cs = { text: "", level: "" }
+  if (mce) {
+    rows.push({ head: "CPU errors" })
+    rows.push({ name: "Corrected", level: "ok",
+                value: mce.corrected ? mce.corrected + " in 14 days" + (mce.day ? " · " + mce.day + " in 24 h" : "")
+                                     : "none in 14 days" })
+    if (mce.uncorrected) {
+      rows.push({ name: "Uncorrected", value: mce.uncorrected + " in 14 days", level: "danger" })
+      cs = { text: "CPU error · " + mce.uncorrected + " uncorrected", level: "danger" }
+    }
+    if (typeof mce.last_ts === "number")
+      rows.push({ name: "Last", value: shortTime(mce.last_ts) + (mce.last ? " · " + mce.last : ""), level: "ok" })
+  }
   if (typeof s.collector_cpu_ms === "number") {
     rows.push({ head: "Collector" })
     rows.push({ name: s.collector_engine === "resident" ? "Per poll · resident" : "Per poll",
                 value: "~" + s.collector_cpu_ms + " ms CPU · " + s.collector_wall_ms + " ms elapsed", level: "ok" })
   }
-  // Worst first: a failing drive, a stopped pump, then the warnings.
-  var found = [ds, fs, ds, fs], want = ["danger", "danger", "warn", "warn"], level = "ok", text = ""
-  for (i = 0; i < 4 && !text; i++)
+  // Worst first: an uncorrected CPU error, a failing drive, a stopped pump,
+  // then the warnings. Corrected CPU errors are counted, not flagged.
+  var found = [cs, ds, fs, ds, fs], want = ["danger", "danger", "danger", "warn", "warn"], level = "ok", text = ""
+  for (i = 0; i < found.length && !text; i++)
     if (found[i].level === want[i]) { level = want[i]; text = found[i].text }
-  if (!text) text = (fans.length || drives.length) ? "Health · OK" : "Health · no data"
+  if (!text) text = (fans.length || drives.length || mce) ? "Health · OK" : "Health · no data"
   return { text: text, level: level, rows: rows }
 }

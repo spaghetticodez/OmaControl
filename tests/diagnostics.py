@@ -283,4 +283,74 @@ assert ('system_fan', 'Fan fan2 stopped', 1) in markers(), markers()
 assert sample()['fans'][1] == {'name': 'fan2', 'rpm': 0, 'status': 'stopped', 'critical': True}, sample()['fans']
 (base / 'barstats.json').unlink()
 (base / 'alert_prefs.json').unlink()
-print('pressure, status, markers, rotation, stale data, pruning, drive health and fans OK')
+
+# ---- CPU machine checks: a stub journalctl plays the kernel log
+from diagnostics import mce_state, refresh_mce
+jstub, jlog, jcalls = base / 'journalctl', base / 'kernel.log', base / 'journalctl.calls'
+jstub.write_text(f"""#!/bin/sh
+printf '%s\\n' "$*" >>'{jcalls}'
+case "$*" in
+  "-k -q --no-pager -o short-unix --since=@"*" -g MC[0-9]+_STATUS") cat '{jlog}' ;;
+  *) exit 9 ;;
+esac
+""")
+jstub.chmod(0o700)
+def mc(t, status='9c20000006060011', cpu=17, bank=1):
+    return (f'{t}.947146 host kernel: [Hardware Error]: CPU:{cpu} (19:61:2) '
+            f'MC{bank}_STATUS[-|CE|MiscV|AddrV|-|-|SyndV|-|-|-]: 0x{status}\n')
+noise = (f'{now}.1 host kernel: [Hardware Error]: Error Addr: 0x000055d7e1863000\n'
+         f'{now}.2 host kernel: user said MC1_STATUS[x]: 0xzz\n' + mc(now - 2000) + mc(now + 9000))
+mrun, shouted = base / 'mce-run', []
+mrun.mkdir()
+def mce(t, run=mrun, journalctl=jstub):
+    events = []
+    refresh_mce(run, t, now - 500, lambda *e: events.append(e), journalctl=str(journalctl),
+                notify=lambda title, msg: shouted.append((title, msg)))
+    return events
+jlog.write_text(noise + mc(now - 100))
+# Before this boot, in the future, or not a decoded status line: not ours.
+assert mce(now) == [(now - 100, 'system_mce', 'Corrected CPU error · CPU17 · bank 1')] and shouted == []
+assert f'--since=@{now - 500}' in jcalls.read_text()
+n = len(jcalls.read_text().splitlines())
+assert mce(now + 299) == [] and len(jcalls.read_text().splitlines()) == n      # not asked again for five minutes
+assert mce(now + 300) == []                                                    # the same line: said once
+assert f'--since=@{now - 99}' in jcalls.read_text().splitlines()[-1]
+jlog.write_text(noise + mc(now - 100) + mc(now + 400, 'bc20000006060011', cpu=3, bank=5) + mc(now + 350, 'dc200000060f0859'))
+assert mce(now + 600) == [(now + 350, 'system_mce', 'Corrected CPU error · CPU17 · bank 1'),
+                          (now + 400, 'system_mce_uc', 'Uncorrected CPU error · CPU3 · bank 5')]
+assert shouted == [('CPU error', 'Uncorrected CPU error · CPU3 · bank 5')]      # only the uncorrected one
+(base / 'alert_prefs.json').write_text('{"enabled": false}')
+os.environ['OMCONTROL_ALERT_PREFS'] = str(base / 'alert_prefs.json')
+jlog.write_text(mc(now + 700, 'bc20000006060011'))
+assert len(mce(now + 900)) == 1 and len(shouted) == 1                           # alerts off: logged, no pop-up
+del os.environ['OMCONTROL_ALERT_PREFS']
+(base / 'alert_prefs.json').unlink()
+mcon = sqlite3.connect(':memory:')
+mcon.execute('create table events(ts, type, msg)')
+assert mce_state(mrun, mcon, now + 900) == {'corrected': 0, 'uncorrected': 0, 'day': 0}    # read, nothing kept
+mcon.executemany('insert into events values (?,?,?)', [
+    (now - 1209600, 'system_mce', 'Corrected CPU error · CPU1 · bank 1'),       # as old as events get: gone
+    (now - 90000, 'system_mce', 'Corrected CPU error · CPU17 · bank 1'),
+    (now + 350, 'system_mce', 'Corrected CPU error · CPU17 · bank 1'),
+    (now + 400, 'system_mce_uc', 'Uncorrected CPU error · CPU3 · bank 5'),
+    (now + 450, 'system_boot', 'System booted')])
+assert mce_state(mrun, mcon, now + 900) == {'corrected': 2, 'uncorrected': 1, 'day': 1, 'last_ts': now + 400,
+                                            'last': 'CPU3 · bank 5'}, mce_state(mrun, mcon, now + 900)
+assert mce_state(mrun, mcon, now + 900 + 600) is not None and mce_state(mrun, mcon, now + 900 + 601) is None   # stale
+blind = base / 'mce-blind'
+blind.mkdir()
+assert mce(now, run=blind, journalctl=base / 'missing') == [] and mce_state(blind, mcon, now) is None   # no journalctl: no claim
+assert mce_state(base / 'nowhere', mcon, now) is None
+# End to end: the minute pass logs it once, also when the run dir was lost (logging in again).
+assert sample()['mce'] is None
+env['OMC_JOURNALCTL'] = str(jstub)
+jlog.write_text(mc(int(time.time()) + 2))                                      # boot time unknown here: only what is new
+(base / 'run/mce').unlink()
+tick()
+(base / 'run/mce').unlink()
+tick()
+assert [r[:2] for r in markers() if r[0] == 'system_mce'] == [('system_mce', 'Corrected CPU error · CPU17 · bank 1')], markers()
+got = sample()['mce']
+assert (got['corrected'], got['uncorrected'], got['day'], got['last']) == (1, 0, 1, 'CPU17 · bank 1'), got
+assert json.loads(sp.check_output([root / 'omcontrol', 'status', '--json'], env=env))['mce']['corrected'] == 1
+print('pressure, status, markers, rotation, stale data, pruning, drive health, fans and machine checks OK')

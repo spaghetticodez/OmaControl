@@ -234,6 +234,87 @@ def refresh_fans(run, now, emit=None, root=None, notify=None):
         pass
 
 
+MCE_EVERY = 300
+MCE_KEEP = 1209600  # as long as events are kept
+_MCE = re.compile(r'(\d{9,11})\.\d+ \S+ kernel: \[Hardware Error\]: CPU:(\d{1,4}) .*'
+                  r'MC(\d{1,3})_STATUS\[[^\]]*\]: 0x([0-9a-f]{16})')
+
+
+def read_mce(journalctl, since):
+    """Machine checks the kernel decoded (AMD format) since a moment, from
+    the kernel log: when, which CPU and bank, corrected or not."""
+    out = subprocess.run([journalctl, '-k', '-q', '--no-pager', '-o', 'short-unix', f'--since=@{since}',
+                          '-g', 'MC[0-9]+_STATUS'], capture_output=True, timeout=10).stdout
+    found = []
+    for line in out.decode('ascii', 'replace').splitlines()[-200:]:
+        m = _MCE.fullmatch(line.strip())
+        if m:
+            found.append({'ts': int(m[1]), 'cpu': int(m[2]), 'bank': int(m[3]),
+                          'uncorrected': bool(int(m[4], 16) >> 61 & 1)})
+    return found
+
+
+def _cached_mce(run):
+    try:
+        with open(Path(run) / 'mce') as f:
+            data = json.load(f)
+        if isinstance(data['ts'], int) and isinstance(data['last'], int) and isinstance(data['ok'], bool):
+            return data
+    except (OSError, ValueError, KeyError, TypeError):
+        pass
+    return None
+
+
+def refresh_mce(run, now, boot, emit, journalctl=None, notify=None):
+    """Every few minutes. Each new machine check becomes one event; an
+    uncorrected one is also announced. Without a readable kernel log
+    nothing is claimed."""
+    old = _cached_mce(run)
+    if old and 0 <= now - old['ts'] < MCE_EVERY:
+        return
+    last = max(old['last'] if old else (boot or now) - 1, now - MCE_KEEP)
+    ok = True
+    try:
+        found = read_mce(journalctl or os.environ.get('OMC_JOURNALCTL') or 'journalctl', last + 1)
+    except (OSError, ValueError, subprocess.SubprocessError):
+        found, ok = [], False
+    for e in sorted(found, key=lambda e: e['ts']):
+        if not last < e['ts'] <= now + 60:
+            continue
+        last = e['ts']
+        msg = f"{'Uncorrected' if e['uncorrected'] else 'Corrected'} CPU error · CPU{e['cpu']} · bank {e['bank']}"
+        emit(e['ts'], 'system_mce_uc' if e['uncorrected'] else 'system_mce', msg)
+        if e['uncorrected'] and _alerts_on():
+            (notify or _toast)('CPU error', msg)
+    path = Path(run) / 'mce'
+    tmp = path.with_name(f'mce.tmp.{os.getpid()}')
+    try:
+        tmp.write_text(json.dumps({'ts': now, 'last': last, 'ok': ok}))
+        os.replace(tmp, path)
+    except OSError:
+        pass
+
+
+def mce_state(run, con, now):
+    """Machine checks among the kept events, or None while the kernel log
+    is not being read (then zero would be a guess)."""
+    data = _cached_mce(run)
+    if not data or not data['ok'] or not 0 <= now - data['ts'] <= 2 * MCE_EVERY:
+        return None
+    try:
+        rows = con.execute("SELECT ts, type, msg FROM events WHERE type IN ('system_mce', 'system_mce_uc')"
+                           ' AND ts > ? ORDER BY ts', (now - MCE_KEEP,)).fetchall()
+    except sqlite3.Error:
+        return None
+    state = {'corrected': sum(r[1] == 'system_mce' for r in rows),
+             'uncorrected': sum(r[1] == 'system_mce_uc' for r in rows),
+             'day': sum(r[1] == 'system_mce' and r[0] > now - 86400 for r in rows)}
+    if rows:
+        where = re.search(r'CPU(\d{1,4}) · bank (\d{1,3})$', str(rows[-1][2]))
+        state.update(last_ts=rows[-1][0], last=f'CPU{where[1]} · bank {where[2]}' if where else '')
+    return state
+
+
 def updates(log, cursor, now, emit):
     # Start at EOF. Ignore command lines, hooks and arbitrary package names.
     # Keep only a count and allowlisted versions across partial transactions.
@@ -293,6 +374,7 @@ def record_minute(db, now, psi, *, gap=None, boot=None, log=None):
     if os.environ.get('OMCONTROL_RUN_DIR'):
         refresh_drives(os.environ['OMCONTROL_RUN_DIR'], now, lambda *event: found.append(event))
         refresh_fans(os.environ['OMCONTROL_RUN_DIR'], now, lambda *event: found.append(event))
+        refresh_mce(os.environ['OMCONTROL_RUN_DIR'], now, boot, lambda *event: found.append(event))
     con = sqlite3.connect(db, timeout=1)
     try:
         with con:
@@ -308,8 +390,9 @@ def record_minute(db, now, psi, *, gap=None, boot=None, log=None):
             def emit(ts, kind, msg):
                 con.execute("INSERT INTO events(ts,type,app,publisher,msg,read) VALUES(?,?,'','',?,1)", (ts, kind, msg))
 
-            for event in found:
-                emit(*event)
+            for event in found:  # a re-read after logging in again must not repeat one
+                if not con.execute('SELECT 1 FROM events WHERE ts=? AND type=? AND msg=?', event).fetchone():
+                    emit(*event)
             last_boot, last_gap, cursor = prev or (None, gap, 'null')
             if boot and (last_boot is None or boot > last_boot + 2):
                 if now - 1209600 <= boot <= now:

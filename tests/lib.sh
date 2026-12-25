@@ -16,6 +16,9 @@ export OMC_BUSCTL
 # Nor this machine's fan sensors: a suite that wants fans builds its own tree.
 : "${OMC_HWMON:=/nonexistent/hwmon}"
 export OMC_HWMON
+# Nor this machine's kernel log: the machine-check reader runs this.
+: "${OMC_JOURNALCTL:=/nonexistent/journalctl}"
+export OMC_JOURNALCTL
 
 # A helper that asks for the run dir while none is set would use the live
 # /run/user one. Suites normally set their own; this is the safety net.
