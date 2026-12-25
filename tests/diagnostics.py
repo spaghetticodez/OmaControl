@@ -353,4 +353,62 @@ assert [r[:2] for r in markers() if r[0] == 'system_mce'] == [('system_mce', 'Co
 got = sample()['mce']
 assert (got['corrected'], got['uncorrected'], got['day'], got['last']) == (1, 0, 1, 'CPU17 · bank 1'), got
 assert json.loads(sp.check_output([root / 'omcontrol', 'status', '--json'], env=env))['mce']['corrected'] == 1
-print('pressure, status, markers, rotation, stale data, pruning, drive health, fans and machine checks OK')
+
+# ---- temperatures: the hottest sensor per kind of part, and the part's own alarms
+from diagnostics import refresh_temps, temp_state
+hw = base / 'hwmon-temps'
+trun = base / 'temps-run'
+trun.mkdir()
+def temps(t=now):
+    refresh_temps(trun, t, root=str(hw))
+    return [(d['name'], d['c'], d['status']) for d in temp_state(trun, t)]
+chip('hwmon4', 'k10temp', temp1_input=54875, temp3_input=58375, temp1_label='Tctl')
+chip('hwmon0', 'nvme', temp1_input=34850, temp1_crit=84850, temp1_alarm=0, temp2_input=37850, temp2_max=65261850)
+chip('hwmon1', 'nvme', temp1_input=44850, temp1_crit=94850, temp1_alarm=0, temp2_input=58850)
+chip('hwmon5', 'spd5118', temp1_input=42750, temp1_max=55000, temp1_crit=85000, temp1_max_alarm=1, temp1_crit_alarm=0)
+chip('hwmon8', 'nct6687', temp1_input=99000, temp1_label='AMD TSI Addr 98h', temp1_crit=0, temp2_input=41500, temp2_crit=0,
+     temp3_input=0, temp4_input=127000, temp5_input='junk', fan1_input=800)
+chip('hwmon7', 'r8169_0_700:00', temp1_input=43500, temp1_max=120000)
+chip('hwmon2', 'prom21_xhci', temp1_input=56459)
+chip('hwmon9', 'mystery <b>', temp1_input=30400)
+# Known kinds first, the rest by name; the board's CPU copy, 0, 127 and junk are not readings;
+# a soft "max" (RAM at 55) and a crit of 0 are not alarms.
+assert temps() == [('CPU', 58, 'ok'), ('RAM', 43, 'ok'), ('NVMe', 59, 'ok'), ('Chipset', 56, 'ok'),
+                   ('Network', 44, 'ok'), ('Board', 42, 'ok'), ('mystery <b>', 30, 'ok')], temps()
+chip('hwmon0', 'nvme', temp1_alarm=1)
+assert ('NVMe', 59, 'alarm') in temps()                                         # the drive's own warning
+chip('hwmon1', 'nvme', temp1_input=94850)
+assert ('NVMe', 95, 'critical') in temps()                                      # at its critical limit: worse than an alarm
+chip('hwmon0', 'nvme', temp1_alarm=0)
+chip('hwmon1', 'nvme', temp1_input=44850)
+chip('hwmon5', 'spd5118', temp1_crit_alarm=1)
+assert ('RAM', 43, 'critical') in temps() and ('NVMe', 59, 'ok') in temps()
+assert temp_state(trun, now + 180) != [] and temp_state(trun, now + 181) == []  # no minute pass: stale
+xml = trun / 'gpu0.xml'
+def gpu(temp, **reasons):
+    xml.write_text('<gpu><clocks_event_reasons>' + ''.join(
+        f'<clocks_event_reason_{k}>{v}</clocks_event_reason_{k}>' for k, v in reasons.items())
+        + f'</clocks_event_reasons><temperature><gpu_temp>{temp} C</gpu_temp></temperature></gpu>')
+    os.utime(xml, (now, now))
+    return temps()[1]
+assert gpu('34.88', sw_power_cap='Active', gpu_idle='Active', hw_thermal_slowdown='Not Active') == ('GPU', 35, 'ok')   # a power cap is a setting
+assert gpu('87', hw_thermal_slowdown='Active') == ('GPU', 87, 'throttling')
+assert gpu('87', sw_thermal_slowdown='Active') == ('GPU', 87, 'throttling')
+os.utime(xml, (now - 181, now - 181))
+assert 'GPU' not in [d[0] for d in temps()]                                     # an old dump says nothing about now
+gpu('N/A')
+assert 'GPU' not in [d[0] for d in temps()]
+chip('hwmon3', 'amdgpu', temp1_input=61000)
+assert gpu('87', hw_thermal_slowdown='Active') == ('GPU', 61, 'ok')            # a card with its own sensor: that one
+refresh_temps(trun, now, root=str(base / 'missing'))
+xml.unlink()
+refresh_temps(trun, now, root=str(base / 'missing'))
+assert temp_state(trun, now) == []
+(trun / 'temps').write_text('{"ts": 1, "temps": [{"name": "x", "c": "hot", "status": "ok"}]}')
+assert temp_state(trun, 1) == []
+# End to end
+env['OMC_HWMON'] = str(hw)
+tick()
+assert sample()['temps'][0] == {'name': 'CPU', 'c': 58, 'status': 'ok'}, sample()['temps']
+assert json.loads(sp.check_output([root / 'omcontrol', 'status', '--json'], env=env))['temps'][0]['name'] == 'CPU'
+print('pressure, status, markers, rotation, stale data, pruning, drive health, fans, machine checks and temperatures OK')

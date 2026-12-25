@@ -76,11 +76,12 @@ do_status() {
     python3 -I - "$DB" "$now" "$SNIPS_DIR/backend" <<'PY'
 import json, os, sqlite3, sys
 sys.path.insert(0, sys.argv[3])
-from diagnostics import drive_state, fan_state, live_cost, mce_state
+from diagnostics import drive_state, fan_state, live_cost, mce_state, temp_state
 db, now = sys.argv[1], int(sys.argv[2])
 out = {"now": now, "db_path": db, **live_cost(os.environ['OMCONTROL_RUN_DIR'], now),
        "drives": drive_state(os.environ['OMCONTROL_RUN_DIR'], now),
-       "fans": fan_state(os.environ['OMCONTROL_RUN_DIR'], now)}
+       "fans": fan_state(os.environ['OMCONTROL_RUN_DIR'], now),
+       "temps": temp_state(os.environ['OMCONTROL_RUN_DIR'], now)}
 try:
     out["db_size_bytes"] = os.path.getsize(db)
 except OSError:

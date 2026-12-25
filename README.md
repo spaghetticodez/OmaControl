@@ -80,6 +80,14 @@ A fan that must never stop, such as a pump, can be listed in `fanCritical`
 event is logged and one critical notification is raised (none when alerts
 are switched off).
 
+**Temperatures** are read once a minute from the same hwmon sensors: the
+hottest reading of each kind of part (CPU, RAM, NVMe, chipset, network,
+board), plus an NVIDIA card's temperature from the collector's cached device
+dump. The chip turns amber when a part raises its own temperature alarm or
+the card reports thermal throttling, and red when a part reaches its
+critical limit. There is no event or notification for these; CPU and GPU
+temperature alerts are separate and unchanged.
+
 **CPU errors** (machine checks) are read from the kernel log every five
 minutes with `journalctl -k`, when your user may read it. Each one becomes
 an event with the CPU and bank it came from. The Health panel counts the

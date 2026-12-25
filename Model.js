@@ -387,9 +387,20 @@ function shortTime(ts) {
          + " " + two(d.getHours()) + ":" + two(d.getMinutes())
 }
 
+// Temperatures: the worst part's own alarm, critical limit or throttling.
+function thermalSummary(temps) {
+  var rank = { throttling: 1, alarm: 2, critical: 3 }, worst = null
+  for (var i = 0; temps && i < temps.length; i++)
+    if (rank[temps[i].status] && (!worst || rank[temps[i].status] > rank[worst.status])) worst = temps[i]
+  if (!worst) return { text: "", level: "" }
+  if (worst.status === "throttling") return { text: worst.name + " throttling · " + worst.c + "°C", level: "warn" }
+  return { text: (worst.status === "critical" ? "Overheating · " : "Thermal alarm · ") + worst.name + " " + worst.c + "°C",
+           level: worst.status === "critical" ? "danger" : "warn" }
+}
+
 function healthSummary(sample) {
-  var s = sample || {}, fans = s.fans || [], drives = s.drives || [], rows = [], i
-  var fs = fanSummary(fans), ds = driveSummary(drives)
+  var s = sample || {}, fans = s.fans || [], drives = s.drives || [], temps = s.temps || [], rows = [], i
+  var fs = fanSummary(fans), ds = driveSummary(drives), ts = thermalSummary(temps)
   if (fans.length) {
     rows.push({ head: "Fans" })
     for (i = 0; i < fans.length; i++) {
@@ -397,6 +408,12 @@ function healthSummary(sample) {
       rows.push({ name: fans[i].name, value: stopped ? "stopped" : fans[i].rpm + " rpm",
                   level: !stopped ? "ok" : fans[i].critical ? "danger" : "warn" })
     }
+  }
+  if (temps.length) {
+    rows.push({ head: "Temperatures" })
+    for (i = 0; i < temps.length; i++)
+      rows.push({ name: temps[i].name, value: temps[i].c + "°C" + (temps[i].status === "ok" ? "" : " · " + temps[i].status),
+                  level: temps[i].status === "critical" ? "danger" : temps[i].status === "ok" ? "ok" : "warn" })
   }
   if (drives.length) {
     rows.push({ head: "Drives" })
@@ -429,10 +446,12 @@ function healthSummary(sample) {
                 value: "~" + s.collector_cpu_ms + " ms CPU · " + s.collector_wall_ms + " ms elapsed", level: "ok" })
   }
   // Worst first: an uncorrected CPU error, a failing drive, a stopped pump,
-  // then the warnings. Corrected CPU errors are counted, not flagged.
-  var found = [cs, ds, fs, ds, fs], want = ["danger", "danger", "danger", "warn", "warn"], level = "ok", text = ""
+  // a part at its critical temperature, then the warnings. Corrected CPU
+  // errors are counted, not flagged.
+  var found = [cs, ds, fs, ts, ds, fs, ts], level = "ok", text = ""
+  var want = ["danger", "danger", "danger", "danger", "warn", "warn", "warn"]
   for (i = 0; i < found.length && !text; i++)
     if (found[i].level === want[i]) { level = want[i]; text = found[i].text }
-  if (!text) text = (fans.length || drives.length || mce) ? "Health · OK" : "Health · no data"
+  if (!text) text = (fans.length || drives.length || temps.length || mce) ? "Health · OK" : "Health · no data"
   return { text: text, level: level, rows: rows }
 }

@@ -1818,7 +1818,8 @@ PanelWindow {
               anchors.right: parent.right
               y: healthChip.y + healthChip.height + Style.space(6)
               width: Math.min(parent.width, Style.space(360))
-              height: hpCol.height + Style.space(24)
+              // As tall as its rows, or as the page allows; then it scrolls.
+              height: Math.min(hpCol.height + Style.space(24), parent.height - y)
               radius: Style.space(14)
               color: root.surface
               border.width: 1
@@ -1826,61 +1827,68 @@ PanelWindow {
 
               MouseArea { anchors.fill: parent }  // clicks inside stay inside
 
-              Column {
-                id: hpCol
-                anchors.top: parent.top
-                anchors.left: parent.left
-                anchors.right: parent.right
+              Flickable {
+                id: hpFlick
+                anchors.fill: parent
                 anchors.margins: Style.space(12)
-                spacing: Style.space(2)
+                clip: true
+                contentHeight: hpCol.height
+                interactive: hpCol.height > hpFlick.height
+                boundsBehavior: Flickable.StopAtBounds
 
-                Repeater {
-                  model: healthChip.health.rows
-                  delegate: Item {
-                    id: hpRow
-                    required property var modelData
-                    readonly property bool head: !!modelData.head
-                    width: hpCol.width
-                    height: Style.space(hpRow.head ? 26 : 20)
-                    Text {
-                      textFormat: Text.PlainText
-                      visible: hpRow.head
-                      anchors.left: parent.left
-                      anchors.bottom: parent.bottom
-                      anchors.bottomMargin: Style.space(2)
-                      text: hpRow.modelData.head || ""
-                      color: root.fg
-                      font.family: root.contentFontFamily
-                      font.pixelSize: Style.font.caption
-                      font.bold: true
-                    }
-                    Text {
-                      textFormat: Text.PlainText
-                      id: hpName
-                      visible: !hpRow.head
-                      anchors.left: parent.left
-                      anchors.verticalCenter: parent.verticalCenter
-                      width: Math.min(implicitWidth, parent.width * 0.5)
-                      text: hpRow.modelData.name || ""
-                      color: root.dim1
-                      font.family: root.contentFontFamily
-                      font.pixelSize: Style.font.caption
-                      elide: Text.ElideRight
-                    }
-                    Text {
-                      textFormat: Text.PlainText
-                      visible: !hpRow.head
-                      anchors.left: hpName.right
-                      anchors.leftMargin: Style.space(8)
-                      anchors.right: parent.right
-                      anchors.verticalCenter: parent.verticalCenter
-                      horizontalAlignment: Text.AlignRight
-                      text: hpRow.modelData.value || ""
-                      color: hpRow.modelData.level === "danger" ? root.urgent
-                           : hpRow.modelData.level === "warn" ? root.warn : root.fg
-                      font.family: root.contentFontFamily
-                      font.pixelSize: Style.font.caption
-                      elide: Text.ElideRight
+                Column {
+                  id: hpCol
+                  width: hpFlick.width
+                  spacing: Style.space(2)
+
+                  Repeater {
+                    model: healthChip.health.rows
+                    delegate: Item {
+                      id: hpRow
+                      required property var modelData
+                      readonly property bool head: !!modelData.head
+                      width: hpCol.width
+                      height: Style.space(hpRow.head ? 26 : 20)
+                      Text {
+                        textFormat: Text.PlainText
+                        visible: hpRow.head
+                        anchors.left: parent.left
+                        anchors.bottom: parent.bottom
+                        anchors.bottomMargin: Style.space(2)
+                        text: hpRow.modelData.head || ""
+                        color: root.fg
+                        font.family: root.contentFontFamily
+                        font.pixelSize: Style.font.caption
+                        font.bold: true
+                      }
+                      Text {
+                        textFormat: Text.PlainText
+                        id: hpName
+                        visible: !hpRow.head
+                        anchors.left: parent.left
+                        anchors.verticalCenter: parent.verticalCenter
+                        width: Math.min(implicitWidth, parent.width * 0.5)
+                        text: hpRow.modelData.name || ""
+                        color: root.dim1
+                        font.family: root.contentFontFamily
+                        font.pixelSize: Style.font.caption
+                        elide: Text.ElideRight
+                      }
+                      Text {
+                        textFormat: Text.PlainText
+                        visible: !hpRow.head
+                        anchors.left: hpName.right
+                        anchors.leftMargin: Style.space(8)
+                        anchors.right: parent.right
+                        anchors.verticalCenter: parent.verticalCenter
+                        horizontalAlignment: Text.AlignRight
+                        text: hpRow.modelData.value || ""
+                        color: hpRow.modelData.level === "danger" ? root.urgent
+                             : hpRow.modelData.level === "warn" ? root.warn : root.fg
+                        font.family: root.contentFontFamily
+                        font.pixelSize: Style.font.caption
+                        elide: Text.ElideRight
+                      }
                     }
                   }
                 }

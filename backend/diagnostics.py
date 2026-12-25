@@ -234,6 +234,108 @@ def refresh_fans(run, now, emit=None, root=None, notify=None):
         pass
 
 
+TEMP_GROUPS = (('CPU', ('k10temp', 'zenpower', 'coretemp')), ('GPU', ('amdgpu', 'nouveau')),
+               ('RAM', ('spd5118', 'jc42')), ('NVMe', ('nvme',)), ('Chipset', ('prom21', 'pch_')),
+               ('Network', ('r8169', 'iwlwifi', 'mt79', 'igc', 'atlantic')),
+               ('Board', ('nct', 'it87', 'asus', 'gigabyte', 'f718', 'w836')))
+TEMP_RANK = {'ok': 0, 'throttling': 1, 'alarm': 2, 'critical': 3}
+GPU_THERMAL = ('hw_slowdown', 'hw_thermal_slowdown', 'sw_thermal_slowdown', 'hw_power_brake_slowdown')
+
+
+def read_temps(root):
+    """The hottest sensor of each kind of part, from hwmon, and whether the
+    part itself raises an alarm or has reached its critical limit."""
+    def number(path):
+        return int(re.sub(r'\D', '', path.name) or 0)
+
+    def value(path):
+        try:
+            return int(path.read_text())
+        except (OSError, ValueError):
+            return None
+
+    groups = {}
+    try:
+        chips = sorted(Path(root).glob('hwmon[0-9]*'), key=number)
+    except OSError:
+        return groups
+    for chip in chips:
+        try:
+            name = _plain((chip / 'name').read_text())
+            inputs = sorted(chip.glob('temp[0-9]*_input'), key=number)
+        except OSError:
+            continue
+        group = next((g for g, starts in TEMP_GROUPS if name.startswith(starts)), name[:16] or 'Sensor')
+        for path in inputs:
+            base, milli = path.name[:-len('_input')], value(path)
+            # 0 and 127 are what an unconnected thermistor reads.
+            if milli is None or not 0 < milli < 125000:
+                continue
+            try:
+                if re.search('TSI|PECI', (chip / f'{base}_label').read_text()):
+                    continue  # the board's copy of the CPU reading
+            except OSError:
+                pass
+            crit = value(chip / f'{base}_crit')
+            status = ('critical' if value(chip / f'{base}_crit_alarm') == 1 or (crit and 0 < crit <= 150000 and milli >= crit)
+                      else 'alarm' if value(chip / f'{base}_alarm') == 1 else 'ok')
+            seen = groups.setdefault(group, {'c': 0, 'status': 'ok'})
+            seen['c'] = max(seen['c'], round(milli / 1000))
+            if TEMP_RANK[status] > TEMP_RANK[seen['status']]:
+                seen['status'] = status
+    return groups
+
+
+def read_gpu_temp(run, now):
+    """NVIDIA has no hwmon; the collector's cached device dump has the
+    temperature and why the card is slowing down, if it is."""
+    path = Path(run) / 'gpu0.xml'
+    try:
+        if not 0 <= now - path.stat().st_mtime <= 180:
+            return None
+        with open(path, 'rb') as f:
+            text = f.read(65536).decode('ascii', 'replace')
+        c = round(float(re.search(r'<gpu_temp>([0-9.]{1,6}) C</gpu_temp>', text)[1]))
+    except (OSError, ValueError, TypeError):
+        return None
+    hot = any(re.search(rf'<clocks_(?:event|throttle)_reason_{r}>Active<', text) for r in GPU_THERMAL)
+    return {'c': c, 'status': 'throttling' if hot else 'ok'} if 0 < c < 125 else None
+
+
+def _cached_temps(run):
+    try:
+        with open(Path(run) / 'temps') as f:
+            data = json.load(f)
+        if isinstance(data['ts'], int) and all(isinstance(d['name'], str) and isinstance(d['c'], int)
+                                               and d['status'] in TEMP_RANK for d in data['temps']):
+            return data
+    except (OSError, ValueError, KeyError, TypeError):
+        pass
+    return None
+
+
+def temp_state(run, now):
+    data = _cached_temps(run)
+    return data['temps'] if data and 0 <= now - data['ts'] <= FAN_STALE else []
+
+
+def refresh_temps(run, now, root=None):
+    """Every minute: one line per kind of part, known kinds first."""
+    groups = read_temps(root or os.environ.get('OMC_HWMON') or '/sys/class/hwmon')
+    gpu = read_gpu_temp(run, now)
+    if gpu and 'GPU' not in groups:
+        groups['GPU'] = gpu
+    order = [g for g, _ in TEMP_GROUPS]
+    temps = [{'name': g, **groups[g]} for g in sorted(groups, key=lambda g: (order.index(g) if g in order else 99, g))]
+    path = Path(run) / 'temps'
+    tmp = path.with_name(f'temps.tmp.{os.getpid()}')
+    try:
+        tmp.write_text(json.dumps({'ts': now, 'temps': temps[:16]}))
+        os.replace(tmp, path)
+    except OSError:
+        pass
+
+
 MCE_EVERY = 300
 MCE_KEEP = 1209600  # as long as events are kept
 _MCE = re.compile(r'(\d{9,11})\.\d+ \S+ kernel: \[Hardware Error\]: CPU:(\d{1,4}) .*'
@@ -374,6 +476,7 @@ def record_minute(db, now, psi, *, gap=None, boot=None, log=None):
     if os.environ.get('OMCONTROL_RUN_DIR'):
         refresh_drives(os.environ['OMCONTROL_RUN_DIR'], now, lambda *event: found.append(event))
         refresh_fans(os.environ['OMCONTROL_RUN_DIR'], now, lambda *event: found.append(event))
+        refresh_temps(os.environ['OMCONTROL_RUN_DIR'], now)
         refresh_mce(os.environ['OMCONTROL_RUN_DIR'], now, boot, lambda *event: found.append(event))
     con = sqlite3.connect(db, timeout=1)
     try:

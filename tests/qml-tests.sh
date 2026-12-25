@@ -45,12 +45,14 @@ check_run "health: one chip carries fans, drives and collector cost; its panel o
        /idleColor: health.level === "danger" \|\| health.level === "warn" \? pillColor : root.dim1/ { colour = 1 }
        /visible: root.healthOpen && !root.compact/ { panel = 1 }
        /model: healthChip.health.rows/ { rows = 1 }
+       /height: Math.min\(hpCol.height \+ Style.space\(24\), parent.height - y\)/ { fits = 1 }
+       /interactive: hpCol.height > hpFlick.height/ { scrolls = 1 }
        /enabled: root.healthOpen$/ { esc = 1 }
        /enabled: root.rangeSummary !== null && !root.healthOpen/ { other = 1 }
        /^  on(Open|ActiveTab)Changed: \{/ { handler = 1; next }
        handler { if (/root.healthOpen = false/) reset++; handler = 0 }
        /drivesLine|fansLine|"Collector · /{ old = 1 }
-       END { exit !(summary && toggle && colour && panel && rows && esc && other && reset == 2 && !old) }' "$window"
+       END { exit !(summary && toggle && colour && panel && rows && fits && scrolls && esc && other && reset == 2 && !old) }' "$window"
 
 check_eq "events: a stopped critical fan has a title, a row label and an explanation" 3 \
   "$(grep -c '"system_fan"' "$window")"
@@ -352,6 +354,21 @@ const fatal = {fans: crit.fans, drives: dying.drives, mce: {corrected: 3, uncorr
 assert.equal(hs(fatal), 'danger|CPU error · 1 uncorrected');                    // outranks everything else
 assert.ok(rows(fatal).includes('Uncorrected=1 in 14 days/danger'));
 assert.deepEqual([...rows({mce: null})], []);
+const t = (name, c, status) => ({name, c, status: status || 'ok'});
+const th = list => { const s = Model.thermalSummary(list); return s.level + '|' + s.text; };
+assert.equal(th(undefined), '|');
+assert.equal(th([t('CPU', 58), t('NVMe', 59)]), '|');
+assert.equal(th([t('CPU', 58), t('GPU', 87, 'throttling')]), 'warn|GPU throttling · 87°C');
+assert.equal(th([t('GPU', 87, 'throttling'), t('NVMe', 86, 'alarm')]), 'warn|Thermal alarm · NVMe 86°C');
+assert.equal(th([t('NVMe', 86, 'alarm'), t('RAM', 90, 'critical'), t('GPU', 87, 'throttling')]), 'danger|Overheating · RAM 90°C');
+const warm = {temps: [t('CPU', 58), t('NVMe', 86, 'alarm'), t('RAM', 90, 'critical')]};
+assert.equal(hs({temps: [t('CPU', 58)]}), 'ok|Health · OK');
+assert.deepEqual([...rows(warm)], ['# Temperatures', 'CPU=58°C/ok', 'NVMe=86°C · alarm/warn', 'RAM=90°C · critical/danger']);
+assert.equal(hs(warm), 'danger|Overheating · RAM 90°C');
+assert.equal(hs({temps: [t('NVMe', 86, 'alarm')], fans: pumpDead.fans}), 'warn|Fan stopped · Pump');   // fan before temperature
+assert.equal(hs({temps: warm.temps, fans: pumpDead.fans, drives: oldDrive.drives}), 'danger|Overheating · RAM 90°C');
+assert.equal(hs({temps: warm.temps, fans: crit.fans}), 'danger|Fan stopped · Pump');
+assert.equal(rows({fans: healthy.fans, temps: warm.temps, drives: healthy.drives})[3], '# Temperatures');
 assert.deepEqual([...rows({mce: {}})], []);
 assert.equal(Model.eventRole('system_mce'), 'info');
 assert.equal(Model.eventRole('system_mce_uc'), 'danger');

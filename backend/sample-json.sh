@@ -522,7 +522,7 @@ milestones = [dict(source='event', id=i, ts=t, kind=k, app='', publisher='', msg
               for i, t, k, m in con.execute(
                   "SELECT id,ts,type,msg FROM events WHERE ts >= ? AND type GLOB 'system_*' ORDER BY ts DESC LIMIT 100",
                   (NOW - 86400,)) if i not in seen_ids]
-from diagnostics import drive_state, fan_state, live_cost, mce_state
+from diagnostics import drive_state, fan_state, live_cost, mce_state, temp_state
 try:
     pressure_history = [dict(ts=t, cpu=c, mem=m, io=i) for t, c, m, i in con.execute(
         'SELECT ts,cpu,mem,io FROM pressure WHERE ts > ? ORDER BY ts', (NOW - 86400,))]
@@ -563,6 +563,7 @@ payload = {
     **live_cost(os.environ['OMCONTROL_RUN_DIR'], NOW),
     "drives": drive_state(os.environ['OMCONTROL_RUN_DIR'], NOW),
     "fans": fan_state(os.environ['OMCONTROL_RUN_DIR'], NOW),
+    "temps": temp_state(os.environ['OMCONTROL_RUN_DIR'], NOW),
     "mce": mce_state(os.environ['OMCONTROL_RUN_DIR'], con, NOW),
     "alert_prefs": _prefsobj,
     "alert_profile": ALERT_PROFILE,
