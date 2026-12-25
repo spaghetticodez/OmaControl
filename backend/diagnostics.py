@@ -197,8 +197,9 @@ def _fan_prefs():
 
 
 def fan_state(run, now):
-    """Fans seen spinning since boot, unless the minute pass stopped running.
-    A header that never reported a speed is taken to be empty."""
+    """Fans seen spinning since boot and the ones the user named, unless the
+    minute pass stopped running. Any other header that never reported a
+    speed is taken to be empty."""
     data = _cached_fans(run)
     if not data or not 0 <= now - data['ts'] <= FAN_STALE:
         return []
@@ -217,7 +218,9 @@ def refresh_fans(run, now, emit=None, root=None, notify=None):
     names, critical = _fan_prefs()
     for d in fans:
         was = old.get(d['id'], {})
-        d['seen'] = bool(was.get('seen')) or d['rpm'] > 0
+        # A fan the user named or marked critical is expected, also when it
+        # has not turned since boot.
+        d['seen'] = bool(was.get('seen')) or d['rpm'] > 0 or d['id'] in names or d['id'] in critical
         d['zero'] = was.get('zero', 0) + 1 if d['seen'] and d['rpm'] == 0 else 0
         if d['zero'] == 2 and d['id'] in critical:
             msg = f"Fan {names.get(d['id']) or d['name']} stopped"

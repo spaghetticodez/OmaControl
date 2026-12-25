@@ -271,6 +271,18 @@ for junk in ('nct6687/2', {'nct6687/2': 1}, [2, None], None):                 # 
     pump(now + 660, critical=junk, fan1=0, fan2=0)
     assert pump(now + 720, critical=junk, fan1=0, fan2=0) == [] and len(said) == 2, junk
     assert 'critical' not in fan_state(crun, now + 720)[1]
+# A named or critical fan is expected: dead since boot is noticed too, an unnamed empty header is not.
+brun = base / 'boot-run'
+brun.mkdir()
+def boot(t):
+    prefs.write_text(json.dumps({'fanNames': {'nct6687/3': 'Rear'}, 'fanCritical': ['nct6687/2']}))
+    chip('hwmon3', 'nct6687', fan1_input=800, fan2_input=0, fan3_input=0, fan4_input=0)
+    events = []
+    refresh_fans(brun, t, lambda ts, kind, msg: events.append(msg), root=str(hw), notify=lambda title, msg: said.append(msg))
+    return events, {f['name']: f['status'] for f in fan_state(brun, t)}
+assert boot(now) == ([], {'fan1': 'ok', 'fan2': 'ok', 'Rear': 'ok'})          # first reading: could still be starting
+n = len(said)
+assert boot(now + 60) == (['Fan fan2 stopped'], {'fan1': 'ok', 'fan2': 'stopped', 'Rear': 'stopped'}) and len(said) == n + 1
 del os.environ['OMCONTROL_BAR_PREFS']
 # End to end: the minute pass writes the event.
 (base / 'barstats.json').write_text(json.dumps({'fanCritical': ['nct6687/2']}))

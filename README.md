@@ -66,8 +66,9 @@ lists the drives under `drives`.
 
 **Fans** are read once a minute from the kernel's hwmon sensors
 (`/sys/class/hwmon/*/fan*_input`), when the board's sensor driver is loaded.
-The Health panel lists each fan with its speed. Only fans seen spinning
-since boot count, so empty headers stay out of it. A fan that was spinning
+The Health panel lists each fan with its speed. Fans seen spinning since
+boot count, and so do the ones you named or marked critical, so a named fan
+that is dead at boot is reported; other empty headers stay out of it. A fan that was spinning
 and then reads 0 twice in a row turns the chip amber (`Fan stopped ·
 fan2`); there is no event or notification, because some fans stop
 on purpose at low temperature. `omcontrol status --json` lists each fan
