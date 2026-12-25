@@ -132,6 +132,81 @@ def refresh_drives(run, now, emit, busctl=None, notify=None):
         pass
 
 
+FAN_STALE = 180
+
+
+def read_fans(root):
+    """Fan tachometers the kernel exposes through hwmon, in channel order.
+    Plain file reads; a board without a loaded sensor driver has none."""
+    def number(path):
+        return int(re.sub(r'\D', '', path.name) or 0)
+
+    fans = []
+    try:
+        chips = sorted(Path(root).glob('hwmon[0-9]*'), key=number)
+    except OSError:
+        return fans
+    for chip in chips:
+        try:
+            name = _plain((chip / 'name').read_text()) or 'hwmon'
+            inputs = sorted(chip.glob('fan[0-9]*_input'), key=number)
+        except OSError:
+            continue
+        for path in inputs:
+            n = number(path)
+            try:
+                rpm = int(path.read_text())
+            except (OSError, ValueError):
+                continue
+            try:
+                label = _plain((chip / f'fan{n}_label').read_text())
+            except OSError:
+                label = ''
+            fans.append({'id': f'{name}/{n}', 'name': label or f'fan{n}', 'rpm': rpm})
+    return fans[:32]
+
+
+def _cached_fans(run):
+    try:
+        with open(Path(run) / 'fans') as f:
+            data = json.load(f)
+        if isinstance(data['ts'], int) and all(
+                isinstance(d['id'], str) and isinstance(d['name'], str) and isinstance(d['rpm'], int)
+                and isinstance(d['seen'], bool) and isinstance(d['zero'], int) for d in data['fans']):
+            return data
+    except (OSError, ValueError, KeyError, TypeError):
+        pass
+    return None
+
+
+def fan_state(run, now):
+    """Fans seen spinning since boot, unless the minute pass stopped running.
+    A header that never reported a speed is taken to be empty."""
+    data = _cached_fans(run)
+    if not data or not 0 <= now - data['ts'] <= FAN_STALE:
+        return []
+    return [{'name': d['name'], 'rpm': d['rpm'], 'status': 'stopped' if d['zero'] >= 2 else 'ok'}
+            for d in data['fans'] if d['seen']]
+
+
+def refresh_fans(run, now, root=None):
+    """Every minute. A fan that was spinning and reads 0 twice in a row is
+    marked stopped; the run dir is tmpfs, so that memory starts over at boot."""
+    old = {d['id']: d for d in (_cached_fans(run) or {'fans': []})['fans']}
+    fans = read_fans(root or os.environ.get('OMC_HWMON') or '/sys/class/hwmon')
+    for d in fans:
+        was = old.get(d['id'], {})
+        d['seen'] = bool(was.get('seen')) or d['rpm'] > 0
+        d['zero'] = was.get('zero', 0) + 1 if d['seen'] and d['rpm'] == 0 else 0
+    path = Path(run) / 'fans'
+    tmp = path.with_name(f'fans.tmp.{os.getpid()}')
+    try:
+        tmp.write_text(json.dumps({'ts': now, 'fans': fans}))
+        os.replace(tmp, path)
+    except OSError:
+        pass
+
+
 def updates(log, cursor, now, emit):
     # Start at EOF. Ignore command lines, hooks and arbitrary package names.
     # Keep only a count and allowlisted versions across partial transactions.
@@ -190,6 +265,7 @@ def record_minute(db, now, psi, *, gap=None, boot=None, log=None):
     found = []
     if os.environ.get('OMCONTROL_RUN_DIR'):
         refresh_drives(os.environ['OMCONTROL_RUN_DIR'], now, lambda *event: found.append(event))
+        refresh_fans(os.environ['OMCONTROL_RUN_DIR'], now)
     con = sqlite3.connect(db, timeout=1)
     try:
         with con:

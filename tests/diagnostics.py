@@ -182,4 +182,47 @@ assert json.loads((base / 'run/drives').read_text())['drives'] == []    # earlie
 tick()
 assert [d['status'] for d in sample()['drives']] == ['ok']
 assert json.loads(sp.check_output([root / 'omcontrol', 'status', '--json'], env=env))['drives'][0]['name'] == 'Fast One'
-print('pressure, status, markers, rotation, stale data, pruning and drive health OK')
+
+# ---- fans: a private hwmon tree; the real /sys/class/hwmon is never read
+from diagnostics import fan_state, refresh_fans
+hw = base / 'hwmon'
+def chip(d, name, **files):
+    (hw / d).mkdir(parents=True, exist_ok=True)
+    (hw / d / 'name').write_text(name + '\n')
+    for k, val in files.items():
+        (hw / d / k).write_text(f'{val}\n')
+chip('hwmon2', 'nct6687', fan1_input=850, fan2_input=1840, fan3_input=0, fan12_input=1450,
+     fan2_label='Pump <b>"x"</b>', fan1_min=0, fan1_pulses=2, pwm1=116, temp1_input=51000)
+chip('hwmon10', 'other', fan1_input='garbled', fan2_input=-5)
+chip('hwmon0', 'nvme', temp1_input=40000)
+frun = base / 'fans-run'
+frun.mkdir()
+def fans(t):
+    refresh_fans(frun, t, root=str(hw))
+    return {f['name']: (f['rpm'], f['status']) for f in fan_state(frun, t)}
+# An empty header (never seen spinning) is not a fan; unreadable values are skipped.
+assert fans(now) == {'fan1': (850, 'ok'), 'Pump <b>x</b>': (1840, 'ok'), 'fan12': (1450, 'ok')}, fans(now)
+assert [f['name'] for f in fan_state(frun, now)] == ['fan1', 'Pump <b>x</b>', 'fan12']    # numeric, not fan1 < fan12 < fan2
+assert set(fan_state(frun, now)[0]) == {'name', 'rpm', 'status'}
+chip('hwmon2', 'nct6687', fan12_input=0)
+assert fans(now + 60)['fan12'] == (0, 'ok')                 # one zero reading can be a glitch
+assert fans(now + 120)['fan12'] == (0, 'stopped')           # two in a row: it was spinning and is not
+assert fans(now + 180)['fan1'] == (850, 'ok')
+chip('hwmon2', 'nct6687', fan12_input=1400)
+assert fans(now + 240)['fan12'] == (1400, 'ok')             # back
+chip('hwmon2', 'nct6687', fan12_input=0)
+assert fans(now + 300)['fan12'] == (0, 'ok')                # and the count starts over
+assert fan_state(frun, now + 300 + 180) != [] and fan_state(frun, now + 300 + 181) == []   # no minute pass: stale
+(hw / 'hwmon2' / 'fan12_input').unlink()
+assert 'fan12' not in fans(now + 360)                       # channel gone: not shown, not "stopped"
+refresh_fans(frun, now + 420, root=str(base / 'missing'))
+assert fan_state(frun, now + 420) == []                     # driver unloaded
+(frun / 'fans').write_text('{"ts": "x"')
+assert fan_state(frun, now) == [] and fans(now)['fan1'] == (850, 'ok')                 # garbled cache
+# End to end: the minute pass fills the cache, window and CLI read it.
+assert sample()['fans'] == []
+env['OMC_HWMON'] = str(hw)
+tick()
+assert [(f['name'], f['rpm']) for f in sample()['fans']] == [('fan1', 850), ('Pump <b>x</b>', 1840)], sample()['fans']
+assert json.loads(sp.check_output([root / 'omcontrol', 'status', '--json'], env=env))['fans'][1]['rpm'] == 1840
+print('pressure, status, markers, rotation, stale data, pruning, drive health and fans OK')

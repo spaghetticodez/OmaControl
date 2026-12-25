@@ -43,6 +43,11 @@ check_run "drives: the Activity line reads the drive summary, coloured by its le
   awk '/Model.driveSummary\(root.sample.drives\)/ { summary = 1 }
        /drives.level === "danger" \? root.urgent/ { colour = 1 }
        END { exit !(summary && colour) }' "$window"
+check_run "fans: the Activity line reads the fan summary and sits left of the drives" \
+  awk '/Model.fanSummary\(root.sample.fans\)/ { summary = 1 }
+       /fans.level === "warn" \? root.warn/ { colour = 1 }
+       /anchors.right: fansLine.visible \? fansLine.left : drivesLine.visible/ { yield = 1 }
+       END { exit !(summary && colour && yield) }' "$window"
 
 check_run "NET: process and app rows never substitute host traffic" \
   awk '/id: arNet$/ { app = 1 }
@@ -287,8 +292,19 @@ assert.equal(sum([d('warn', {name:'Old', why:'x'}), d('failing', {name:'Dying', 
 assert.equal(Model.eventRole('system_drive'), 'danger');
 assert.equal(Model.eventRole('system_boot'), 'info');
 assert.notEqual(Model.eventIcon('system_drive'), Model.eventIcon('unheard_of'));
+const fan = (name, rpm, status) => ({name, rpm, status: status || 'ok'});
+const fs_ = list => { const s = Model.fanSummary(list); return s.level + '|' + s.text; };
+assert.equal(fs_(undefined), '|');
+assert.equal(fs_([]), '|');
+assert.equal(fs_([fan('fan1', 850), fan('fan2', 1840), fan('fan12', 1450)]), 'ok|Fans · 3 running · 850–1840 rpm');
+assert.equal(fs_([fan('fan1', 850)]), 'ok|Fans · 1 running · 850 rpm');
+assert.equal(fs_([fan('fan1', 900), fan('fan2', 900)]), 'ok|Fans · 2 running · 900 rpm');
+assert.equal(fs_([fan('fan1', 850), fan('fan2', 0)]), 'ok|Fans · 1 running · 850 rpm');
+assert.equal(fs_([fan('fan1', 0)]), 'ok|Fans · 0 running');
+assert.equal(fs_([fan('fan1', 850), fan('Pump', 0, 'stopped')]), 'warn|Fan stopped · Pump');
+assert.equal(fs_([fan('fan1', 0, 'stopped'), fan('Pump', 0, 'stopped')]), 'warn|Fans stopped · fan1, Pump');
 JS
-  check_eq "drives: summary names the worst drive, healthy ones are counted" 0 "$?"
+  check_eq "drives and fans: summaries name the worst drive and a stopped fan, healthy ones are counted" 0 "$?"
   # The window is created with the bar and stays loaded: nothing in it may
   # tick while it is closed.
   check_run "window: no timer runs unconditionally while it is closed" \

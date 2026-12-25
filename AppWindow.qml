@@ -1566,10 +1566,23 @@ PanelWindow {
           }
           Text {
             textFormat: Text.PlainText
-            anchors.left: pressureRow.right
-            anchors.leftMargin: Style.space(16)
+            id: fansLine
+            readonly property var fans: Model.fanSummary(root.sample.fans)
             anchors.right: drivesLine.visible ? drivesLine.left : parent.right
             anchors.rightMargin: drivesLine.visible ? Style.space(16) : 0
+            anchors.verticalCenter: pressureRow.verticalCenter
+            visible: !root.compact && text !== ""
+            font.family: root.contentFontFamily
+            font.pixelSize: Style.font.caption
+            color: fans.level === "warn" ? root.warn : root.dim2
+            text: fans.text
+          }
+          Text {
+            textFormat: Text.PlainText
+            anchors.left: pressureRow.right
+            anchors.leftMargin: Style.space(16)
+            anchors.right: fansLine.visible ? fansLine.left : drivesLine.visible ? drivesLine.left : parent.right
+            anchors.rightMargin: fansLine.visible || drivesLine.visible ? Style.space(16) : 0
             anchors.verticalCenter: pressureRow.verticalCenter
             visible: !root.compact && width > 0
             horizontalAlignment: Text.AlignRight

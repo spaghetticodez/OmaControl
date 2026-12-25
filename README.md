@@ -59,6 +59,15 @@ is logged as an event and raises one critical notification (none when alerts
 are switched off). Serial numbers are not read. `omcontrol status --json`
 lists the drives under `drives`.
 
+**Fans** are read once a minute from the kernel's hwmon sensors
+(`/sys/class/hwmon/*/fan*_input`), when the board's sensor driver is loaded.
+Activity shows one line, for example `Fans · 4 running · 850–1840 rpm`. Only
+fans seen spinning since boot count, so empty headers stay out of it. A fan
+that was spinning and then reads 0 twice in a row turns the line amber (`Fan
+stopped · fan2`); there is no event or notification, because some fans stop
+on purpose at low temperature. `omcontrol status --json` lists each fan
+under `fans`. Without a sensor driver the line is absent.
+
 The plugin folder also has a command-line tool:
 
 ```bash

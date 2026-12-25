@@ -351,3 +351,23 @@ function driveSummary(drives) {
   if (wear >= 0) parts.push("wear up to " + wear + "%")
   return { text: "Drives · " + parts.join(" · "), level: "ok" }
 }
+
+// ---- fans (read once a minute by the collector; only fans seen spinning)
+
+function fanSummary(fans) {
+  if (!fans || !fans.length) return { text: "", level: "" }
+  var stopped = [], running = 0, lo = 0, hi = 0
+  for (var i = 0; i < fans.length; i++) {
+    var f = fans[i]
+    if (f.status === "stopped") stopped.push(f.name)
+    else if (f.rpm > 0) {
+      lo = running ? Math.min(lo, f.rpm) : f.rpm
+      hi = Math.max(hi, f.rpm)
+      running++
+    }
+  }
+  if (stopped.length)
+    return { text: (stopped.length > 1 ? "Fans stopped · " : "Fan stopped · ") + stopped.join(", "), level: "warn" }
+  return { text: "Fans · " + running + " running" + (running ? " · " + (lo === hi ? hi : lo + "–" + hi) + " rpm" : ""),
+           level: "ok" }
+}

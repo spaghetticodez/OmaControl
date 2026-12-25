@@ -13,6 +13,9 @@ unset DBUS_SESSION_BUS_ADDRESS HYPRLAND_INSTANCE_SIGNATURE DISPLAY WAYLAND_DISPL
 # Nor the system bus: the collector's drive check talks to UDisks through this.
 : "${OMC_BUSCTL:=/nonexistent/busctl}"
 export OMC_BUSCTL
+# Nor this machine's fan sensors: a suite that wants fans builds its own tree.
+: "${OMC_HWMON:=/nonexistent/hwmon}"
+export OMC_HWMON
 
 # A helper that asks for the run dir while none is set would use the live
 # /run/user one. Suites normally set their own; this is the safety net.
