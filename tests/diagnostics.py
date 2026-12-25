@@ -225,4 +225,15 @@ env['OMC_HWMON'] = str(hw)
 tick()
 assert [(f['name'], f['rpm']) for f in sample()['fans']] == [('fan1', 850), ('Pump <b>x</b>', 1840)], sample()['fans']
 assert json.loads(sp.check_output([root / 'omcontrol', 'status', '--json'], env=env))['fans'][1]['rpm'] == 1840
+# The user's names replace the kernel's, per chip and channel; junk is ignored.
+(base / 'barstats.json').write_text(json.dumps({'residentCollector': False, 'fanNames': {
+    'nct6687/1': 'CPU\n"cooler"', 'nct6687/12': 'Rear', 'other/2': 'Wrong chip', 'nct6687/2': 7}}))
+assert [f['name'] for f in sample()['fans']] == ['CPU cooler', 'Pump <b>x</b>'], sample()['fans']
+assert json.loads(sp.check_output([root / 'omcontrol', 'status', '--json'], env=env))['fans'][0]['name'] == 'CPU cooler'
+for junk in ('{"fanNames": ["x"]}', '{"fanNames": "x"}', '[1]', 'not json'):
+    (base / 'barstats.json').write_text(junk)
+    os.environ['OMCONTROL_BAR_PREFS'] = str(base / 'barstats.json')
+    assert [f['name'] for f in fan_state(base / 'run', int(time.time()))] == ['fan1', 'Pump <b>x</b>'], junk
+    del os.environ['OMCONTROL_BAR_PREFS']
+(base / 'barstats.json').unlink()
 print('pressure, status, markers, rotation, stale data, pruning, drive health and fans OK')

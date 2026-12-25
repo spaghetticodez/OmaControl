@@ -66,7 +66,9 @@ fans seen spinning since boot count, so empty headers stay out of it. A fan
 that was spinning and then reads 0 twice in a row turns the line amber (`Fan
 stopped · fan2`); there is no event or notification, because some fans stop
 on purpose at low temperature. `omcontrol status --json` lists each fan
-under `fans`. Without a sensor driver the line is absent.
+under `fans`. Without a sensor driver the line is absent. To name a fan,
+add `fanNames` to `barstats.json`, keyed by sensor chip and channel:
+`printf '{"fanNames":{"nct6687/2":"Pump"}}' | backend/prefs.py merge`.
 
 The plugin folder also has a command-line tool:
 

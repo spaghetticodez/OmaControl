@@ -179,13 +179,27 @@ def _cached_fans(run):
     return None
 
 
+def _fan_names():
+    """The user's own names for fan channels: `fanNames` in barstats.json,
+    keyed by sensor chip and channel, e.g. {"nct6687/2": "Pump"}."""
+    path = os.environ.get('OMCONTROL_BAR_PREFS') or os.path.join(
+        os.environ.get('OMCONTROL_DATA_DIR') or os.path.expanduser('~/.local/share/omcontrol'), 'barstats.json')
+    try:
+        with open(path) as f:
+            names = json.load(f).get('fanNames')
+        return {k: _plain(v)[:24] for k, v in names.items() if isinstance(v, str) and _plain(v)}
+    except (OSError, ValueError, AttributeError):
+        return {}
+
+
 def fan_state(run, now):
     """Fans seen spinning since boot, unless the minute pass stopped running.
     A header that never reported a speed is taken to be empty."""
     data = _cached_fans(run)
     if not data or not 0 <= now - data['ts'] <= FAN_STALE:
         return []
-    return [{'name': d['name'], 'rpm': d['rpm'], 'status': 'stopped' if d['zero'] >= 2 else 'ok'}
+    names = _fan_names()
+    return [{'name': names.get(d['id']) or d['name'], 'rpm': d['rpm'], 'status': 'stopped' if d['zero'] >= 2 else 'ok'}
             for d in data['fans'] if d['seen']]
 
 
