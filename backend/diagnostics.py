@@ -88,9 +88,9 @@ def drive_state(run, now):
     return data['drives'] if data and 0 <= now - data['ts'] <= 2 * DRIVE_EVERY else []
 
 
-def _toast(msg):
+def _toast(title, msg):
     try:
-        subprocess.run(['notify-send', '-a', 'OmaControl', '-u', 'critical', 'Drive health', msg], check=False,
+        subprocess.run(['notify-send', '-a', 'OmaControl', '-u', 'critical', title, msg], check=False,
                        timeout=5, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     except (OSError, subprocess.SubprocessError):
         pass
@@ -122,7 +122,7 @@ def refresh_drives(run, now, emit, busctl=None, notify=None):
             msg = f"Drive {d['name']} reports a failure: {d['why']}"
             emit(now, 'system_drive', msg)
             if _alerts_on():
-                (notify or _toast)(msg)
+                (notify or _toast)('Drive health', msg)
     path = Path(run) / 'drives'
     tmp = path.with_name(f'drives.tmp.{os.getpid()}')
     try:
@@ -179,17 +179,21 @@ def _cached_fans(run):
     return None
 
 
-def _fan_names():
-    """The user's own names for fan channels: `fanNames` in barstats.json,
-    keyed by sensor chip and channel, e.g. {"nct6687/2": "Pump"}."""
+def _fan_prefs():
+    """The user's fan settings in barstats.json, keyed by sensor chip and
+    channel: `fanNames` ({"nct6687/2": "Pump"}) and `fanCritical`
+    (["nct6687/2"]), the fans that never stop on purpose."""
     path = os.environ.get('OMCONTROL_BAR_PREFS') or os.path.join(
         os.environ.get('OMCONTROL_DATA_DIR') or os.path.expanduser('~/.local/share/omcontrol'), 'barstats.json')
     try:
         with open(path) as f:
-            names = json.load(f).get('fanNames')
-        return {k: _plain(v)[:24] for k, v in names.items() if isinstance(v, str) and _plain(v)}
+            prefs = json.load(f)
+        names, critical = prefs.get('fanNames'), prefs.get('fanCritical')
     except (OSError, ValueError, AttributeError):
-        return {}
+        return {}, set()
+    return ({k: _plain(v)[:24] for k, v in names.items() if isinstance(v, str) and _plain(v)}
+            if isinstance(names, dict) else {},
+            {k for k in critical if isinstance(k, str)} if isinstance(critical, list) else set())
 
 
 def fan_state(run, now):
@@ -198,20 +202,29 @@ def fan_state(run, now):
     data = _cached_fans(run)
     if not data or not 0 <= now - data['ts'] <= FAN_STALE:
         return []
-    names = _fan_names()
-    return [{'name': names.get(d['id']) or d['name'], 'rpm': d['rpm'], 'status': 'stopped' if d['zero'] >= 2 else 'ok'}
+    names, critical = _fan_prefs()
+    return [{'name': names.get(d['id']) or d['name'], 'rpm': d['rpm'], 'status': 'stopped' if d['zero'] >= 2 else 'ok',
+             **({'critical': True} if d['id'] in critical else {})}
             for d in data['fans'] if d['seen']]
 
 
-def refresh_fans(run, now, root=None):
+def refresh_fans(run, now, emit=None, root=None, notify=None):
     """Every minute. A fan that was spinning and reads 0 twice in a row is
-    marked stopped; the run dir is tmpfs, so that memory starts over at boot."""
+    marked stopped; the run dir is tmpfs, so that memory starts over at boot.
+    A critical fan (a pump) that stops is logged and announced once."""
     old = {d['id']: d for d in (_cached_fans(run) or {'fans': []})['fans']}
     fans = read_fans(root or os.environ.get('OMC_HWMON') or '/sys/class/hwmon')
+    names, critical = _fan_prefs()
     for d in fans:
         was = old.get(d['id'], {})
         d['seen'] = bool(was.get('seen')) or d['rpm'] > 0
         d['zero'] = was.get('zero', 0) + 1 if d['seen'] and d['rpm'] == 0 else 0
+        if d['zero'] == 2 and d['id'] in critical:
+            msg = f"Fan {names.get(d['id']) or d['name']} stopped"
+            if emit:
+                emit(now, 'system_fan', msg)
+            if _alerts_on():
+                (notify or _toast)('Fan stopped', msg)
     path = Path(run) / 'fans'
     tmp = path.with_name(f'fans.tmp.{os.getpid()}')
     try:
@@ -279,7 +292,7 @@ def record_minute(db, now, psi, *, gap=None, boot=None, log=None):
     found = []
     if os.environ.get('OMCONTROL_RUN_DIR'):
         refresh_drives(os.environ['OMCONTROL_RUN_DIR'], now, lambda *event: found.append(event))
-        refresh_fans(os.environ['OMCONTROL_RUN_DIR'], now)
+        refresh_fans(os.environ['OMCONTROL_RUN_DIR'], now, lambda *event: found.append(event))
     con = sqlite3.connect(db, timeout=1)
     try:
         with con:

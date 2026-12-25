@@ -52,6 +52,9 @@ check_run "health: one chip carries fans, drives and collector cost; its panel o
        /drivesLine|fansLine|"Collector · /{ old = 1 }
        END { exit !(summary && toggle && colour && panel && rows && esc && other && reset == 2 && !old) }' "$window"
 
+check_eq "events: a stopped critical fan has a title, a row label and an explanation" 3 \
+  "$(grep -c '"system_fan"' "$window")"
+
 check_run "NET: process and app rows never substitute host traffic" \
   awk '/id: arNet$/ { app = 1 }
        app && /text: .*ar.app/ { own = 1 }
@@ -328,6 +331,13 @@ const dying = {fans: pumpDead.fans, drives: [d('ok'), d('failing', {name: 'Dying
 assert.equal(hs(dying), 'danger|Drive failing · Dying · spare');
 assert.equal(rows(dying)[5], 'Dying=spare/danger');
 assert.equal(rows(dying)[2], 'Pump=stopped/warn');                             // and the panel still shows both
+const crit = {fans: [fan('CPU', 850), Object.assign(fan('Pump', 0, 'stopped'), {critical: true})], drives: [d('warn', {name: 'Old', why: 'x'})]};
+assert.equal(hs(crit), 'danger|Fan stopped · Pump');                           // a stopped pump outranks a drive warning
+assert.equal(rows(crit)[2], 'Pump=stopped/danger');
+assert.equal(hs({fans: crit.fans, drives: dying.drives}), 'danger|Drive failing · Dying · spare');
+assert.equal(fs_(crit.fans), 'danger|Fan stopped · Pump');
+assert.equal(Model.eventRole('system_fan'), 'danger');
+assert.notEqual(Model.eventIcon('system_fan'), Model.eventIcon('unheard_of'));
 JS
   check_eq "health: chip names the worst drive or a stopped fan, the panel lists every fan and drive" 0 "$?"
   # The window is created with the bar and stays loaded: nothing in it may

@@ -289,7 +289,7 @@ function parsePrivacy(text) {
 function eventRole(kind) {
   if (!kind) return "neutral"
   if (kind === "app_launch" || kind === "new_app") return "ok"
-  if (kind === "system_drive") return "danger"
+  if (kind === "system_drive" || kind === "system_fan") return "danger"
   if (kind.indexOf("system_") === 0) return "info"
   if (kind === "app_exit") return "neutral"
   if (kind === "cpu_spike" || kind === "mem_spike") return "danger"
@@ -318,6 +318,7 @@ function eventIcon(kind) {
   if (kind === "system_resume") return "\uf186"
   if (kind === "system_update") return "\uf019"
   if (kind === "system_drive") return "\uf0a0"
+  if (kind === "system_fan") return "\uf071"
   if (kind === "app_launch" || kind === "new_app") return "\uf00a"
   if (kind === "app_exit") return "\uf2d8"
   if (kind === "cpu_spike" || kind === "mem_spike") return "\uf496"
@@ -356,10 +357,13 @@ function driveSummary(drives) {
 
 function fanSummary(fans) {
   if (!fans || !fans.length) return { text: "", level: "" }
-  var stopped = [], running = 0, lo = 0, hi = 0
+  var stopped = [], running = 0, lo = 0, hi = 0, critical = false
   for (var i = 0; i < fans.length; i++) {
     var f = fans[i]
-    if (f.status === "stopped") stopped.push(f.name)
+    if (f.status === "stopped") {
+      stopped.push(f.name)
+      if (f.critical) critical = true
+    }
     else if (f.rpm > 0) {
       lo = running ? Math.min(lo, f.rpm) : f.rpm
       hi = Math.max(hi, f.rpm)
@@ -367,7 +371,8 @@ function fanSummary(fans) {
     }
   }
   if (stopped.length)
-    return { text: (stopped.length > 1 ? "Fans stopped · " : "Fan stopped · ") + stopped.join(", "), level: "warn" }
+    return { text: (stopped.length > 1 ? "Fans stopped · " : "Fan stopped · ") + stopped.join(", "),
+             level: critical ? "danger" : "warn" }
   return { text: "Fans · " + running + " running" + (running ? " · " + (lo === hi ? hi : lo + "–" + hi) + " rpm" : ""),
            level: "ok" }
 }
@@ -381,7 +386,8 @@ function healthSummary(sample) {
     rows.push({ head: "Fans" })
     for (i = 0; i < fans.length; i++) {
       var stopped = fans[i].status === "stopped"
-      rows.push({ name: fans[i].name, value: stopped ? "stopped" : fans[i].rpm + " rpm", level: stopped ? "warn" : "ok" })
+      rows.push({ name: fans[i].name, value: stopped ? "stopped" : fans[i].rpm + " rpm",
+                  level: !stopped ? "ok" : fans[i].critical ? "danger" : "warn" })
     }
   }
   if (drives.length) {
@@ -401,8 +407,10 @@ function healthSummary(sample) {
     rows.push({ name: s.collector_engine === "resident" ? "Per poll · resident" : "Per poll",
                 value: "~" + s.collector_cpu_ms + " ms CPU · " + s.collector_wall_ms + " ms elapsed", level: "ok" })
   }
-  var level = ds.level === "danger" ? "danger" : (ds.level === "warn" || fs.level === "warn") ? "warn" : "ok"
-  var text = ds.level === "danger" || ds.level === "warn" ? ds.text : fs.level === "warn" ? fs.text
-           : (fans.length || drives.length) ? "Health · OK" : "Health · no data"
+  // Worst first: a failing drive, a stopped pump, then the warnings.
+  var found = [ds, fs, ds, fs], want = ["danger", "danger", "warn", "warn"], level = "ok", text = ""
+  for (i = 0; i < 4 && !text; i++)
+    if (found[i].level === want[i]) { level = want[i]; text = found[i].text }
+  if (!text) text = (fans.length || drives.length) ? "Health · OK" : "Health · no data"
   return { text: text, level: level, rows: rows }
 }

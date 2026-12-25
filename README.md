@@ -75,6 +75,10 @@ under `fans`. Without a sensor driver the panel has no Fans section. To name
 a fan,
 add `fanNames` to `barstats.json`, keyed by sensor chip and channel:
 `printf '{"fanNames":{"nct6687/2":"Pump"}}' | backend/prefs.py merge`.
+A fan that must never stop, such as a pump, can be listed in `fanCritical`
+(`{"fanCritical":["nct6687/2"]}`): when it stops the chip turns red, an
+event is logged and one critical notification is raised (none when alerts
+are switched off).
 
 The plugin folder also has a command-line tool:
 

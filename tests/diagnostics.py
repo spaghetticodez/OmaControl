@@ -139,7 +139,7 @@ run.mkdir()
 def refresh(t):
     events = []
     refresh_drives(run, t, lambda ts, kind, msg, read=1: events.append((kind, msg, read)),
-                   busctl=str(stub), notify=toasts.append)
+                   busctl=str(stub), notify=lambda title, msg: toasts.append(msg))
     return events
 assert refresh(now) == [] and toasts == []
 got = {d['name']: d for d in drive_state(run, now)}
@@ -172,7 +172,7 @@ for broken in ('not json', '{"data": [42]}', ''):                              #
     objects.write_text(broken)
     assert refresh(now + 30000) == [] and drive_state(run, now + 30000) == []
     (run / 'drives').unlink()
-refresh_drives(run, now, lambda *a, **k: None, busctl=str(base / 'missing'), notify=toasts.append)
+refresh_drives(run, now, lambda *a, **k: None, busctl=str(base / 'missing'), notify=lambda title, msg: toasts.append(msg))
 assert drive_state(run, now) == [] and len(toasts) == 2
 # End to end: the collector's minute pass fills the cache, window and CLI read it.
 udisks(a=nvme('Fast One', []))
@@ -236,4 +236,51 @@ for junk in ('{"fanNames": ["x"]}', '{"fanNames": "x"}', '[1]', 'not json'):
     assert [f['name'] for f in fan_state(base / 'run', int(time.time()))] == ['fan1', 'Pump <b>x</b>'], junk
     del os.environ['OMCONTROL_BAR_PREFS']
 (base / 'barstats.json').unlink()
+# ---- a critical fan (a pump never stops on purpose): logged and announced once
+hw = base / 'hwmon-pump'
+crun, said = base / 'pump-run', []
+crun.mkdir()
+prefs = base / 'pump-prefs.json'
+os.environ['OMCONTROL_BAR_PREFS'] = str(prefs)
+def pump(t, critical=('nct6687/2',), **rpm):
+    prefs.write_text(json.dumps({'fanNames': {'nct6687/2': 'Pump'}, 'fanCritical': critical}))
+    chip('hwmon3', 'nct6687', **{f'{k}_input': v for k, v in rpm.items()})
+    events = []
+    refresh_fans(crun, t, lambda ts, kind, msg: events.append((kind, msg)), root=str(hw),
+                 notify=lambda title, msg: said.append((title, msg)))
+    return events
+assert pump(now, fan1=800, fan2=1800) == []
+assert pump(now + 60, fan1=0, fan2=0) == [] and said == []                    # one zero reading: not yet
+assert pump(now + 120, fan1=0, fan2=0) == [('system_fan', 'Fan Pump stopped')]   # the case fan stopped too: quiet
+assert said == [('Fan stopped', 'Fan Pump stopped')]
+state = {f['name']: f for f in fan_state(crun, now + 120)}
+assert state['Pump'] == {'name': 'Pump', 'rpm': 0, 'status': 'stopped', 'critical': True}, state
+assert state['fan1'] == {'name': 'fan1', 'rpm': 0, 'status': 'stopped'}, state
+assert pump(now + 180, fan1=0, fan2=0) == [] and len(said) == 1               # still stopped: said once
+assert pump(now + 240, fan1=0, fan2=1700) == []
+assert pump(now + 300, fan1=0, fan2=0) == []
+assert len(pump(now + 360, fan1=0, fan2=0)) == 1 and len(said) == 2           # recovered, then stopped again
+(base / 'alert_prefs.json').write_text('{"enabled": false}')
+os.environ['OMCONTROL_ALERT_PREFS'] = str(base / 'alert_prefs.json')
+pump(now + 420, fan1=0, fan2=1700)
+pump(now + 480, fan1=0, fan2=0)
+assert len(pump(now + 540, fan1=0, fan2=0)) == 1 and len(said) == 2           # alerts off: logged, no pop-up
+del os.environ['OMCONTROL_ALERT_PREFS']
+for junk in ('nct6687/2', {'nct6687/2': 1}, [2, None], None):                 # a garbled list marks nothing
+    pump(now + 600, critical=junk, fan1=0, fan2=1700)
+    pump(now + 660, critical=junk, fan1=0, fan2=0)
+    assert pump(now + 720, critical=junk, fan1=0, fan2=0) == [] and len(said) == 2, junk
+    assert 'critical' not in fan_state(crun, now + 720)[1]
+del os.environ['OMCONTROL_BAR_PREFS']
+# End to end: the minute pass writes the event.
+(base / 'barstats.json').write_text(json.dumps({'fanCritical': ['nct6687/2']}))
+env['OMC_HWMON'] = str(hw)
+chip('hwmon3', 'nct6687', fan2_input=1800)
+tick()
+chip('hwmon3', 'nct6687', fan2_input=0)
+tick(); tick()
+assert ('system_fan', 'Fan fan2 stopped', 1) in markers(), markers()
+assert sample()['fans'][1] == {'name': 'fan2', 'rpm': 0, 'status': 'stopped', 'critical': True}, sample()['fans']
+(base / 'barstats.json').unlink()
+(base / 'alert_prefs.json').unlink()
 print('pressure, status, markers, rotation, stale data, pruning, drive health and fans OK')
