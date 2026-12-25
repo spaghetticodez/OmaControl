@@ -227,7 +227,7 @@ assert [(f['name'], f['rpm']) for f in sample()['fans']] == [('fan1', 850), ('Pu
 assert json.loads(sp.check_output([root / 'omcontrol', 'status', '--json'], env=env))['fans'][1]['rpm'] == 1840
 # The user's names replace the kernel's, per chip and channel; junk is ignored.
 (base / 'barstats.json').write_text(json.dumps({'residentCollector': False, 'fanNames': {
-    'nct6687/1': 'CPU\n"cooler"', 'nct6687/12': 'Rear', 'other/2': 'Wrong chip', 'nct6687/2': 7}}))
+    'nct6687/1': 'CPU "cooler"\n', 'nct6687/12': 'Rear', 'other/2': 'Wrong chip', 'nct6687/2': 7}}))
 assert [f['name'] for f in sample()['fans']] == ['CPU cooler', 'Pump <b>x</b>'], sample()['fans']
 assert json.loads(sp.check_output([root / 'omcontrol', 'status', '--json'], env=env))['fans'][0]['name'] == 'CPU cooler'
 for junk in ('{"fanNames": ["x"]}', '{"fanNames": "x"}', '[1]', 'not json'):
