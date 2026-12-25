@@ -347,14 +347,15 @@ _MCE = re.compile(r'(\d{9,11})\.\d+ \S+ kernel: \[Hardware Error\]: CPU:(\d{1,4}
 
 def read_mce(journalctl, since):
     """Machine checks the kernel decoded (AMD format) since a moment, from
-    the kernel log: when, which CPU and bank, corrected or not."""
+    the kernel log: when, which CPU and bank, the status word (it tells one
+    kind of error from another), corrected or not."""
     out = subprocess.run([journalctl, '-k', '-q', '--no-pager', '-o', 'short-unix', f'--since=@{since}',
                           '-g', 'MC[0-9]+_STATUS'], capture_output=True, timeout=10).stdout
     found = []
     for line in out.decode('ascii', 'replace').splitlines()[-200:]:
         m = _MCE.fullmatch(line.strip())
         if m:
-            found.append({'ts': int(m[1]), 'cpu': int(m[2]), 'bank': int(m[3]),
+            found.append({'ts': int(m[1]), 'cpu': int(m[2]), 'bank': int(m[3]), 'status': m[4],
                           'uncorrected': bool(int(m[4], 16) >> 61 & 1)})
     return found
 
@@ -387,7 +388,7 @@ def refresh_mce(run, now, boot, emit, journalctl=None, notify=None):
         if not last < e['ts'] <= now + 60:
             continue
         last = e['ts']
-        msg = f"{'Uncorrected' if e['uncorrected'] else 'Corrected'} CPU error · CPU{e['cpu']} · bank {e['bank']}"
+        msg = f"{'Uncorrected' if e['uncorrected'] else 'Corrected'} CPU error · CPU{e['cpu']} · bank {e['bank']} · 0x{e['status']}"
         emit(e['ts'], 'system_mce_uc' if e['uncorrected'] else 'system_mce', msg)
         if e['uncorrected'] and _alerts_on():
             (notify or _toast)('CPU error', msg)
@@ -415,7 +416,7 @@ def mce_state(run, con, now):
              'uncorrected': sum(r[1] == 'system_mce_uc' for r in rows),
              'day': sum(r[1] == 'system_mce' and r[0] > now - 86400 for r in rows)}
     if rows:
-        where = re.search(r'CPU(\d{1,4}) · bank (\d{1,3})$', str(rows[-1][2]))
+        where = re.search(r'CPU(\d{1,4}) · bank (\d{1,3})(?: · 0x[0-9a-f]{16})?$', str(rows[-1][2]))
         state.update(last_ts=rows[-1][0], last=f'CPU{where[1]} · bank {where[2]}' if where else '')
     return state
 

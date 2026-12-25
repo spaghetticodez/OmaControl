@@ -91,7 +91,8 @@ temperature alerts are separate and unchanged.
 
 **CPU errors** (machine checks) are read from the kernel log every five
 minutes with `journalctl -k`, when your user may read it. Each one becomes
-an event with the CPU and bank it came from. The Health panel counts the
+an event with the CPU, the bank and the status word it came with (the
+status word tells one kind of error from another). The Health panel counts the
 corrected ones over the 14 days events are kept; they do not change the
 chip. An uncorrected one turns the chip red and raises one critical
 notification (none when alerts are switched off); clearing its event clears

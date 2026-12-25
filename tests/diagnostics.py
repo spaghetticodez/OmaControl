@@ -321,16 +321,16 @@ def mce(t, run=mrun, journalctl=jstub):
     return events
 jlog.write_text(noise + mc(now - 100))
 # Before this boot, in the future, or not a decoded status line: not ours.
-assert mce(now) == [(now - 100, 'system_mce', 'Corrected CPU error · CPU17 · bank 1')] and shouted == []
+assert mce(now) == [(now - 100, 'system_mce', 'Corrected CPU error · CPU17 · bank 1 · 0x9c20000006060011')] and shouted == []
 assert f'--since=@{now - 500}' in jcalls.read_text()
 n = len(jcalls.read_text().splitlines())
 assert mce(now + 299) == [] and len(jcalls.read_text().splitlines()) == n      # not asked again for five minutes
 assert mce(now + 300) == []                                                    # the same line: said once
 assert f'--since=@{now - 99}' in jcalls.read_text().splitlines()[-1]
 jlog.write_text(noise + mc(now - 100) + mc(now + 400, 'bc20000006060011', cpu=3, bank=5) + mc(now + 350, 'dc200000060f0859'))
-assert mce(now + 600) == [(now + 350, 'system_mce', 'Corrected CPU error · CPU17 · bank 1'),
-                          (now + 400, 'system_mce_uc', 'Uncorrected CPU error · CPU3 · bank 5')]
-assert shouted == [('CPU error', 'Uncorrected CPU error · CPU3 · bank 5')]      # only the uncorrected one
+assert mce(now + 600) == [(now + 350, 'system_mce', 'Corrected CPU error · CPU17 · bank 1 · 0xdc200000060f0859'),
+                          (now + 400, 'system_mce_uc', 'Uncorrected CPU error · CPU3 · bank 5 · 0xbc20000006060011')]
+assert shouted == [('CPU error', 'Uncorrected CPU error · CPU3 · bank 5 · 0xbc20000006060011')]      # only the uncorrected one
 (base / 'alert_prefs.json').write_text('{"enabled": false}')
 os.environ['OMCONTROL_ALERT_PREFS'] = str(base / 'alert_prefs.json')
 jlog.write_text(mc(now + 700, 'bc20000006060011'))
@@ -343,11 +343,13 @@ assert mce_state(mrun, mcon, now + 900) == {'corrected': 0, 'uncorrected': 0, 'd
 mcon.executemany('insert into events values (?,?,?)', [
     (now - 1209600, 'system_mce', 'Corrected CPU error · CPU1 · bank 1'),       # as old as events get: gone
     (now - 90000, 'system_mce', 'Corrected CPU error · CPU17 · bank 1'),
-    (now + 350, 'system_mce', 'Corrected CPU error · CPU17 · bank 1'),
-    (now + 400, 'system_mce_uc', 'Uncorrected CPU error · CPU3 · bank 5'),
+    (now + 350, 'system_mce', 'Corrected CPU error · CPU17 · bank 1'),          # logged before the status word was kept
+    (now + 400, 'system_mce_uc', 'Uncorrected CPU error · CPU3 · bank 5 · 0xbc20000006060011'),
     (now + 450, 'system_boot', 'System booted')])
 assert mce_state(mrun, mcon, now + 900) == {'corrected': 2, 'uncorrected': 1, 'day': 1, 'last_ts': now + 400,
                                             'last': 'CPU3 · bank 5'}, mce_state(mrun, mcon, now + 900)
+mcon.execute("delete from events where type = 'system_mce_uc'")
+assert mce_state(mrun, mcon, now + 900)['last'] == 'CPU17 · bank 1'               # an older event without one still reads
 assert mce_state(mrun, mcon, now + 900 + 600) is not None and mce_state(mrun, mcon, now + 900 + 601) is None   # stale
 blind = base / 'mce-blind'
 blind.mkdir()
@@ -361,7 +363,7 @@ jlog.write_text(mc(int(time.time()) + 2))                                      #
 tick()
 (base / 'run/mce').unlink()
 tick()
-assert [r[:2] for r in markers() if r[0] == 'system_mce'] == [('system_mce', 'Corrected CPU error · CPU17 · bank 1')], markers()
+assert [r[:2] for r in markers() if r[0] == 'system_mce'] == [('system_mce', 'Corrected CPU error · CPU17 · bank 1 · 0x9c20000006060011')], markers()
 got = sample()['mce']
 assert (got['corrected'], got['uncorrected'], got['day'], got['last']) == (1, 0, 1, 'CPU17 · bank 1'), got
 assert json.loads(sp.check_output([root / 'omcontrol', 'status', '--json'], env=env))['mce']['corrected'] == 1
