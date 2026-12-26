@@ -512,7 +512,7 @@ PanelWindow {
       copy.disabled = !!en.disabled
       out.push(copy)
     }
-    return out
+    return Model.groupProcs(out)
   }
 
   function showRangePopup(t1, t2) {
@@ -1073,6 +1073,7 @@ PanelWindow {
       if (q !== "" && (p.name || "").toLowerCase().indexOf(q) < 0) continue
       out.push(p)
     }
+    out = Model.groupProcs(out)
     out.sort(function(a, b) { return root.sortVal(b, root.procSort) - root.sortVal(a, root.procSort) })
     root.filteredProcs = out
   }
@@ -5991,12 +5992,9 @@ PanelWindow {
       // quietly breaks the assumption that x is a function of a single span.
       var sT = hg.domainStart(), eT = hg.domainEnd()
       var spanT = Math.max(1, eT - sT)
-      var yMax = hg.maxValue > 0 ? hg.maxValue : 10
-      if (hg.maxValue < 0) {
-        var mx = 0
-        for (var i = 0; i < hg.pts.length; i++) if (hg.pts[i].v > mx) mx = hg.pts[i].v
-        yMax = Math.max(10, mx * 1.15)
-      }
+      var mx = 0
+      for (var i = 0; i < hg.pts.length; i++) if (hg.pts[i].v > mx) mx = hg.pts[i].v
+      var yMax = Model.chartCeiling(hg.maxValue, mx)
 
       ctx.strokeStyle = Qt.rgba(root.dim1.r, root.dim1.g, root.dim1.b, 0.09)
       ctx.lineWidth = 1

@@ -69,6 +69,11 @@ check_run "hints: how-to text only while the pointer is on the chart or the proc
        /"Running processes" \+ \(paneHover.hovered \? " · click a row/ { pane = 1 }
        /HoverHandler \{ id: paneHover \}/ { handler = 1 }
        END { exit !(chart && alias && pane && handler) }' "$window"
+check_run "processes: one row per program in the live list and at a past moment; the chart scale follows the data" \
+  awk '/out = Model.groupProcs\(out\)/ { live = 1 }
+       /return Model.groupProcs\(out\)/ { past = 1 }
+       /var yMax = Model.chartCeiling\(hg.maxValue, mx\)/ { scale = 1 }
+       END { exit !(live && past && scale) }' "$window"
 check_run "bar: a health problem marks the widget, amber or red, and is named in the tooltip" \
   awk '/readonly property var health: Model.barHealth\(lastData\)/ { read = 1 }
        /var icon = \(alert \|\| stale \|\| health.level !== ""\)/ { icon = 1 }
@@ -396,6 +401,26 @@ assert.equal(hs({temps: warm.temps, fans: pumpDead.fans, drives: oldDrive.drives
 assert.equal(hs({temps: warm.temps, fans: crit.fans}), 'danger|Fan stopped · Pump');
 assert.equal(rows({fans: healthy.fans, temps: warm.temps, drives: healthy.drives})[3], '# Temperatures');
 assert.deepEqual([...rows({mce: {}})], []);
+assert.equal(Model.chartCeiling(100, 2), 10);        // CPU idling: a 0-10 scale
+assert.equal(Model.chartCeiling(100, 8.6), 10);
+assert.equal(Model.chartCeiling(100, 9), 25);
+assert.equal(Model.chartCeiling(100, 21), 25);
+assert.equal(Model.chartCeiling(100, 40), 50);
+assert.equal(Model.chartCeiling(100, 79), 100);
+assert.equal(Model.chartCeiling(100, 250), 100);     // never past the metric's own limit
+assert.equal(Model.chartCeiling(100, 0), 10);
+assert.equal(Model.chartCeiling(-1, 0), 10);         // unbounded metrics keep their own rule
+assert.equal(Model.chartCeiling(-1, 1000), 1150);
+const pr = (name, pid, cpu, extra) => Object.assign({name, pid, cpu, mem: 1, io_kbs: 2, gpu: 0, instances: 1}, extra);
+const grouped = Model.groupProcs([pr('Hermes', 10, 0.47, {instances: 3, rss_mb: 512.6, nr: 3, publisher: 'Unknown'}),
+  pr('quickshell', 20, 1.5), pr('Hermes', 11, 0.9, {instances: 3, rss_mb: 369.9, nt: 4}), pr('hermes', 12, 0.3),
+  pr('Hermes', 13, 0.13, {instances: 3, rss_mb: null})]);
+assert.deepEqual([...grouped].map(g => g.name + ':' + g.pid + ':' + g.cpu + ':' + g.instances), ['Hermes:11:1.5:3', 'quickshell:20:1.5:1', 'hermes:12:0.3:1']);
+assert.deepEqual([grouped[0].mem, grouped[0].io_kbs, grouped[0].rss_mb, grouped[0].nr, grouped[0].nt, grouped[0].publisher], [3, 6, 882.5, 3, 4, 'Unknown']);
+assert.ok(!('nr' in grouped[1]) && !('topCpu' in grouped[0]));                 // no traffic claimed where none was measured
+assert.equal(Model.groupProcs([pr('a', 1, 1, {instances: 7})])[0].instances, 7);   // more of them outside the top list
+assert.deepEqual([...Model.groupProcs(undefined)], []);
+assert.equal(Model.groupProcs([pr('constructor', 1, 1), pr('constructor', 2, 1)]).length, 1);
 const bh = d => { const b = Model.barHealth(d); return b.level + '|' + b.text; };
 const tickAt = (ts, health) => ({ts, health});
 assert.equal(bh(null), '|');

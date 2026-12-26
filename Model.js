@@ -255,6 +255,52 @@ function alertReason(data) {
   return reasons.join(", ")
 }
 
+// ---- chart ceiling: a percentage that stays low gets a closer scale, so 2%
+// is a visible line and not a flat one at the bottom of 0-100.
+
+function chartCeiling(maxValue, peak) {
+  if (maxValue < 0) return Math.max(10, peak * 1.15)
+  var steps = [0.1, 0.25, 0.5]
+  for (var i = 0; i < steps.length; i++)
+    if (peak * 1.15 <= maxValue * steps[i]) return maxValue * steps[i]
+  return maxValue
+}
+
+// ---- one row per program. A browser or an Electron app is many processes
+// under one name, and a row's actions act on that name anyway. Usage is
+// summed; the PID shown is the busiest member's.
+
+function groupProcs(list) {
+  var by = {}, out = [], sums = ["cpu", "mem", "io_kbs", "gpu", "rss_mb", "swap", "gpu_mem", "nr", "nt"]
+  for (var i = 0; list && i < list.length; i++) {
+    var p = list[i], key = "n:" + (p.name || ""), g = by[key]
+    if (!g) {
+      g = {}
+      for (var k in p) g[k] = p[k]
+      g.members = 1
+      g.topCpu = Number(p.cpu) || 0
+      by[key] = g
+      out.push(g)
+      continue
+    }
+    g.members++
+    for (var j = 0; j < sums.length; j++) {
+      var f = sums[j]
+      if (p[f] === undefined || p[f] === null) continue
+      g[f] = Math.round(((Number(g[f]) || 0) + (Number(p[f]) || 0)) * 1000) / 1000
+    }
+    if ((Number(p.cpu) || 0) > g.topCpu) {
+      g.topCpu = Number(p.cpu) || 0
+      g.pid = p.pid
+    }
+  }
+  for (var n = 0; n < out.length; n++) {
+    out[n].instances = Math.max(Number(out[n].instances) || 1, out[n].members)
+    delete out[n].topCpu
+  }
+  return out
+}
+
 // ---- health on the bar: the minute pass's summary, passed on by each tick.
 // Only a problem is reported; an old summary says nothing about now.
 
