@@ -408,6 +408,10 @@ def gpu(temp, **reasons):
 assert gpu('34.88', sw_power_cap='Active', gpu_idle='Active', hw_thermal_slowdown='Not Active') == ('GPU', 35, 'ok')   # a power cap is a setting
 assert gpu('87', hw_thermal_slowdown='Active') == ('GPU', 87, 'throttling')
 assert gpu('87', sw_thermal_slowdown='Active') == ('GPU', 87, 'throttling')
+os.utime(xml, (now + 0.6, now + 0.6))
+assert temps()[1] == ('GPU', 87, 'throttling')                                 # written in this tick, after its clock was read
+os.utime(xml, (now + 61, now + 61))
+assert 'GPU' not in [d[0] for d in temps()]                                     # a clock that jumped back: not trusted
 os.utime(xml, (now - 181, now - 181))
 assert 'GPU' not in [d[0] for d in temps()]                                     # an old dump says nothing about now
 gpu('N/A')

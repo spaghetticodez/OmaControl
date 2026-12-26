@@ -294,7 +294,9 @@ def read_gpu_temp(run, now):
     temperature and why the card is slowing down, if it is."""
     path = Path(run) / 'gpu0.xml'
     try:
-        if not 0 <= now - path.stat().st_mtime <= 180:
+        # The dump is often rewritten in this very tick, a moment after the
+        # tick's own clock reading: slightly "newer than now" is fresh.
+        if not -60 <= now - path.stat().st_mtime <= 180:
             return None
         with open(path, 'rb') as f:
             text = f.read(65536).decode('ascii', 'replace')
