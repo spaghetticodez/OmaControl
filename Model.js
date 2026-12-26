@@ -255,6 +255,17 @@ function alertReason(data) {
   return reasons.join(", ")
 }
 
+// ---- health on the bar: the minute pass's summary, passed on by each tick.
+// Only a problem is reported; an old summary says nothing about now.
+
+function barHealth(data) {
+  var h = data && data.health, none = { level: "", text: "" }
+  if (!h || typeof h.ts !== "number" || data.ts - h.ts > 180 || data.ts - h.ts < -5) return none
+  var s = healthSummary(h)
+  if (s.level !== "warn" && s.level !== "danger") return none
+  return { level: s.level, text: s.text.replace(/[<>&]/g, "") }
+}
+
 // ---- parse collect.sh output
 
 function parseCollect(text) {

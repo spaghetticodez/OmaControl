@@ -521,5 +521,24 @@ def record_minute(db, now, psi, *, gap=None, boot=None, log=None):
             cursor = updates(log, json.loads(cursor), now, emit)
             con.execute('INSERT OR REPLACE INTO diagnostic_state VALUES(1,?,?,?)',
                         (boot or last_boot, gap, json.dumps(cursor)))
+        if os.environ.get('OMCONTROL_RUN_DIR'):
+            write_health(os.environ['OMCONTROL_RUN_DIR'], con, now)
     finally:
         con.close()
+
+
+def write_health(run, con, now):
+    """One line for the bar: what the Health panel shows, so the collector
+    can pass it on each tick without starting python."""
+    line = json.dumps({'ts': now, 'fans': fan_state(run, now), 'temps': temp_state(run, now),
+                       'drives': drive_state(run, now), 'mce': mce_state(run, con, now)})
+    path = Path(run) / 'health'
+    tmp = path.with_name(f'health.tmp.{os.getpid()}')
+    try:
+        if len(line) > 8192:
+            path.unlink(missing_ok=True)
+            return
+        tmp.write_text(line + '\n')
+        os.replace(tmp, path)
+    except OSError:
+        pass

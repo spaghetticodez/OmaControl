@@ -986,6 +986,15 @@ if printf '{"ts":%s,%s,"procs":[%s]}\n' "$NOW" "$DIAG" "$PROCS" >"$RUN/proc.live
   mv -f "$RUN/proc.live.tmp.$$" "$RUN/proc.live" || rm -f "$RUN/proc.live.tmp.$$"
 fi
 
+# --- Health for the bar: the one line the minute pass wrote (fans, drives,
+#     temperatures, CPU errors), passed on as is so no python runs per tick.
+#     The run dir is ours alone; anything that is not that object is left out.
+rd "$RUN/health"
+case "$_v" in
+  '{"ts": '[0-9]*'}') HEALTH=$_v ;;
+  *) HEALTH=null ;;
+esac
+
 # --- Output JSON ---
 # Capped as a last resort: a malfunctioning producer must never be able to
 # retain unbounded output in the long-lived shell. 262 KB is far above the
@@ -1055,6 +1064,7 @@ fi
   "new_apps": $NEW_APPS,
   "recent_apps": $RECENT_APPS,
   "alert_profile": "$ALERT_PROFILE",
-  "alert_thresholds": $THRESHOLDS_JSON
+  "alert_thresholds": $THRESHOLDS_JSON,
+  "health": $HEALTH
 }
 ENDJSON

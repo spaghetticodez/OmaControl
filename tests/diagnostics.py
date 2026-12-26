@@ -445,4 +445,22 @@ env['OMC_HWMON'] = str(hw)
 tick()
 assert sample()['temps'][0] == {'name': 'CPU', 'c': 58, 'status': 'ok'}, sample()['temps']
 assert json.loads(sp.check_output([root / 'omcontrol', 'status', '--json'], env=env))['temps'][0]['name'] == 'CPU'
-print('pressure, status, markers, rotation, stale data, pruning, drive health, fans, machine checks and temperatures OK')
+
+# ---- the bar: every tick passes on the minute pass's health line, or nothing
+health = base / 'run/health'
+got = tick()['health']
+assert got['temps'][0] == {'name': 'CPU', 'c': 58, 'status': 'ok'} and got['mce']['corrected'] == 1, got
+assert got['fans'] == sample()['fans'] and got['drives'] == sample()['drives'] and abs(got['ts'] - time.time()) < 30
+assert health.read_text().count('\n') == 1 and health.stat().st_mode & 0o077 == 0
+def later_tick(text):                        # a tick with no minute pass: the file is passed on, not rewritten
+    health.write_text(text)
+    (base / 'run/.omc_proc_min').write_text(str(int(time.time()) // 60 + 5))
+    return json.loads(sp.check_output(sh + [root / 'backend/collect.sh'], env=env))['health']
+assert later_tick('{"ts": 7, "fans": []}\n') == {'ts': 7, 'fans': []}
+for junk in ('', 'null', '[1]', '{"ts": x}', '"ts"', '{"other": 1}', '{"ts": 1'):
+    assert later_tick(junk) is None, junk
+health.unlink()
+(base / 'run/.omc_proc_min').write_text(str(int(time.time()) // 60 + 5))
+assert json.loads(sp.check_output(sh + [root / 'backend/collect.sh'], env=env))['health'] is None
+(base / 'run/.omc_proc_min').unlink()
+print('pressure, status, markers, rotation, stale data, pruning, drive health, fans, machine checks, temperatures and bar health OK')

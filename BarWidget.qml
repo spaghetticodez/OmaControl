@@ -26,8 +26,8 @@ BarWidget {
   // Matches the "ok" semantic green used by AppWindow's trust chips / event
   // roles: #3FB950 blended 22% toward the live accent so the bar bell and the
   // window agree and both track the theme. Mirrors AppWindow's tinted().
-  function tintedOk() {
-    var base = Qt.rgba(0x3f / 255, 0xb9 / 255, 0x50 / 255, 1)
+  function tintedOk() { return root.tinted(Qt.rgba(0x3f / 255, 0xb9 / 255, 0x50 / 255, 1)) }
+  function tinted(base) {
     var accent = Color.accent
     var t = 0.22
     return Qt.rgba(base.r + (accent.r - base.r) * t,
@@ -47,6 +47,10 @@ BarWidget {
 
   readonly property bool ready: lastData !== null
   readonly property bool alert: ready ? Model.hasAlert(lastData) || privacyAlert : false
+  // A fan, drive, temperature or CPU-error problem from the Health panel:
+  // amber for a warning, red for a failure.
+  readonly property var health: Model.barHealth(lastData)
+  readonly property color warnColor: root.tinted(Qt.rgba(0xd2 / 255, 0x99 / 255, 0x22 / 255, 1))
 
   // ---- stale-data indicator: lastData.ts is stamped by collect.sh; when the
   // data stops arriving (>15s with no fresh sample) the label switches to a
@@ -71,7 +75,7 @@ BarWidget {
 
   readonly property string label: {
     if (!ready) return "󰍛 ..."
-    var icon = (alert || stale) ? "\uf071 " : "󰍛 "
+    var icon = (alert || stale || health.level !== "") ? "\uf071 " : "󰍛 "
     var parts = []
     var list = root.barStats || []
     for (var i = 0; i < list.length; i++) {
@@ -476,8 +480,10 @@ BarWidget {
     bar: root.bar
     text: root.label
     fontSize: Style.font.caption
-    active: root.alert || root.bellActive || root.stale
-    activeColor: (root.alert || root.stale) ? (root.bar && root.bar.urgent ? root.bar.urgent : Color.urgent) : root.bellColor
+    active: root.alert || root.bellActive || root.stale || root.health.level !== ""
+    activeColor: (root.alert || root.stale || root.health.level === "danger")
+                 ? (root.bar && root.bar.urgent ? root.bar.urgent : Color.urgent)
+                 : root.health.level === "warn" ? root.warnColor : root.bellColor
     tooltipText: {
       if (!root.ready) return "OmaControl — loading..."
       var d = root.lastData || {}
@@ -489,6 +495,7 @@ BarWidget {
       if (root.stale) tip += "\n⚠ No fresh data (" + root.sampleAge + "s ago)"
       if (root.privacyAlert) tip += "\n⚠ Privacy alert active"
       if (root.alert) tip += "\n⚠ " + Model.alertReason(d)
+      if (root.health.level !== "") tip += "\n⚠ " + root.health.text
       tip += "\n\nLeft: window • Middle: refresh • Right: menu"
       return tip
     }

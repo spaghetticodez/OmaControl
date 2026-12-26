@@ -54,6 +54,14 @@ check_run "health: one chip carries fans, drives and collector cost; its panel o
        /drivesLine|fansLine|"Collector · /{ old = 1 }
        END { exit !(summary && toggle && colour && panel && rows && fits && scrolls && esc && other && reset == 2 && !old) }' "$window"
 
+check_run "bar: a health problem marks the widget, amber or red, and is named in the tooltip" \
+  awk '/readonly property var health: Model.barHealth\(lastData\)/ { read = 1 }
+       /var icon = \(alert \|\| stale \|\| health.level !== ""\)/ { icon = 1 }
+       /active: root.alert \|\| root.bellActive \|\| root.stale \|\| root.health.level !== ""/ { active = 1 }
+       /activeColor: \(root.alert \|\| root.stale \|\| root.health.level === "danger"\)/ { red = 1 }
+       /: root.health.level === "warn" \? root.warnColor : root.bellColor/ { amber = 1 }
+       /if \(root.health.level !== ""\) tip \+= "\\n⚠ " \+ root.health.text/ { tip = 1 }
+       END { exit !(read && icon && active && red && amber && tip) }' "$widget"
 check_eq "events: a stopped critical fan has a title, a row label and an explanation" 3 \
   "$(grep -c '"system_fan"' "$window")"
 check_eq "events: corrected and uncorrected CPU errors have a title, a row label and an explanation each" "3 3" \
@@ -370,6 +378,18 @@ assert.equal(hs({temps: warm.temps, fans: pumpDead.fans, drives: oldDrive.drives
 assert.equal(hs({temps: warm.temps, fans: crit.fans}), 'danger|Fan stopped · Pump');
 assert.equal(rows({fans: healthy.fans, temps: warm.temps, drives: healthy.drives})[3], '# Temperatures');
 assert.deepEqual([...rows({mce: {}})], []);
+const bh = d => { const b = Model.barHealth(d); return b.level + '|' + b.text; };
+const tickAt = (ts, health) => ({ts, health});
+assert.equal(bh(null), '|');
+assert.equal(bh(tickAt(1000, null)), '|');
+assert.equal(bh(tickAt(1000, Object.assign({ts: 990}, healthy))), '|');                 // all well: the bar says nothing
+assert.equal(bh(tickAt(1000, Object.assign({ts: 990}, pumpDead))), 'warn|Fan stopped · Pump');
+assert.equal(bh(tickAt(1000, Object.assign({ts: 990}, fatal))), 'danger|CPU error · 1 uncorrected');
+assert.equal(bh(tickAt(1000, Object.assign({ts: 820}, fatal))), 'danger|CPU error · 1 uncorrected');
+assert.equal(bh(tickAt(1000, Object.assign({ts: 819}, fatal))), '|');                   // minute pass stopped: no claim
+assert.equal(bh(tickAt(1000, Object.assign({ts: 1006}, fatal))), '|');
+assert.equal(bh(tickAt(1000, Object.assign({}, fatal))), '|');
+assert.equal(bh(tickAt(1000, {ts: 990, fans: [fan('<b>A&B</b>', 0, 'stopped')]})), 'warn|Fan stopped · bAB/b');   // tooltip-safe
 assert.equal(Model.eventRole('system_mce'), 'info');
 assert.equal(Model.eventRole('system_mce_uc'), 'danger');
 assert.notEqual(Model.eventIcon('system_mce_uc'), Model.eventIcon('unheard_of'));

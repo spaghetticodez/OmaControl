@@ -46,6 +46,10 @@ Activity has one **Health** chip, right of the pressure pills. It reads
 with every fan, every drive and the collector's cost; a click elsewhere or
 Escape closes it.
 
+A problem also shows on the bar without opening the window: the widget's
+icon becomes a warning sign in amber (a warning) or red (a failure), and the
+tooltip names it. The bar reads the collector's once-a-minute summary.
+
 The collector row shows approximate CPU and elapsed milliseconds per poll,
 including completed helpers, not the cost of the whole shell. `omcontrol
 status --json` exposes `psi`, `collector_cpu_ms`, `collector_wall_ms` and
