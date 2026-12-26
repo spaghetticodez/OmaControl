@@ -213,6 +213,22 @@ assert fans(now + 240)['fan12'] == (1400, 'ok')             # back
 chip('hwmon2', 'nct6687', fan12_input=0)
 assert fans(now + 300)['fan12'] == (0, 'ok')                # and the count starts over
 assert fan_state(frun, now + 300 + 180) != [] and fan_state(frun, now + 300 + 181) == []   # no minute pass: stale
+# Written by a tick that began just after the reader took its clock: fresh. Far ahead: not trusted.
+from diagnostics import drive_state, fresh, live_cost, mce_state as _ms, temp_state as _ts
+assert fan_state(frun, now + 300 - 2) != [] and fan_state(frun, now + 300 - 6) == []
+assert fresh(100, 105, 20) and fresh(100, 80, 20) and not fresh(100, 106, 20) and not fresh(100, 79, 20)
+skew = base / 'skew-run'
+skew.mkdir()
+(skew / 'proc.live').write_text(json.dumps({'ts': now + 2, 'psi': {}, 'collector_cpu_ms': 1, 'collector_wall_ms': 2}))
+(skew / 'drives').write_text(json.dumps({'ts': now + 2, 'drives': [{'name': 'D', 'status': 'ok'}]}))
+(skew / 'temps').write_text(json.dumps({'ts': now + 2, 'temps': [{'name': 'CPU', 'c': 50, 'status': 'ok'}]}))
+(skew / 'mce').write_text(json.dumps({'ts': now + 2, 'last': now, 'ok': True}))
+_c = sqlite3.connect(':memory:')
+_c.execute('create table events(ts, type, msg)')
+assert live_cost(skew, now)['collector_cpu_ms'] == 1 and live_cost(skew, now - 4) == {}
+assert len(drive_state(skew, now)) == 1 and drive_state(skew, now - 4) == []
+assert len(_ts(skew, now)) == 1 and _ts(skew, now - 4) == []
+assert _ms(skew, _c, now) is not None and _ms(skew, _c, now - 4) is None
 (hw / 'hwmon2' / 'fan12_input').unlink()
 assert 'fan12' not in fans(now + 360)                       # channel gone: not shown, not "stopped"
 refresh_fans(frun, now + 420, root=str(base / 'missing'))

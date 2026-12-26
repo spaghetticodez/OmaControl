@@ -253,7 +253,7 @@ for ts, payload in sorted(rows):
 def current_processes():
     # History stays minute-granular. Do not revive a departed process just
     # because the latest tick was empty, or the collector has stopped.
-    recent = snaps[-1] if snaps and 0 <= NOW - snaps[-1]['ts'] <= 90 else None
+    recent = snaps[-1] if snaps and -5 <= NOW - snaps[-1]['ts'] <= 90 else None
     try:
         with open(os.path.join(os.environ['OMCONTROL_RUN_DIR'], 'proc.live')) as f:
             tick = json.load(f)
@@ -264,7 +264,9 @@ def current_processes():
             raise ValueError
     except (OSError, ValueError, TypeError, KeyError):
         return (recent['ts'], recent['procs']) if recent else (NOW, [])
-    if not 0 <= NOW - ts <= 15:
+    # A tick that started after this script read the clock is the newest
+    # sample there is, not a stale one.
+    if not -5 <= NOW - ts <= 15:
         return NOW, []
     if not live or not recent:
         return ts, live

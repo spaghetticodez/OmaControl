@@ -9,11 +9,21 @@ import time
 from pathlib import Path
 
 
+SKEW = 5
+
+
+def fresh(now, ts, limit):
+    """Whether something stamped `ts` is recent enough. A reader takes its
+    clock reading first and reads the file a moment later, so a collector
+    tick that starts in between leaves a stamp slightly ahead of "now"."""
+    return -SKEW <= now - ts <= limit
+
+
 def live_cost(run, now):
     try:
         with open(Path(run) / 'proc.live') as f:
             data = json.load(f)
-        if 0 <= now - data['ts'] <= 20:
+        if fresh(now, data['ts'], 20):
             cost = {k: data[k] for k in ('psi', 'collector_cpu_ms', 'collector_wall_ms')}
             if data.get('collector_engine') in ('oneshot', 'resident'):
                 cost['collector_engine'] = data['collector_engine']
@@ -85,7 +95,7 @@ def _cached_drives(run):
 def drive_state(run, now):
     """The last reading, unless two hourly reads in a row were missed."""
     data = _cached_drives(run)
-    return data['drives'] if data and 0 <= now - data['ts'] <= 2 * DRIVE_EVERY else []
+    return data['drives'] if data and fresh(now, data['ts'], 2 * DRIVE_EVERY) else []
 
 
 def _toast(title, msg):
@@ -201,7 +211,7 @@ def fan_state(run, now):
     minute pass stopped running. Any other header that never reported a
     speed is taken to be empty."""
     data = _cached_fans(run)
-    if not data or not 0 <= now - data['ts'] <= FAN_STALE:
+    if not data or not fresh(now, data['ts'], FAN_STALE):
         return []
     names, critical = _fan_prefs()
     return [{'name': names.get(d['id']) or d['name'], 'rpm': d['rpm'], 'status': 'stopped' if d['zero'] >= 2 else 'ok',
@@ -321,7 +331,7 @@ def _cached_temps(run):
 
 def temp_state(run, now):
     data = _cached_temps(run)
-    return data['temps'] if data and 0 <= now - data['ts'] <= FAN_STALE else []
+    return data['temps'] if data and fresh(now, data['ts'], FAN_STALE) else []
 
 
 def refresh_temps(run, now, root=None):
@@ -407,7 +417,7 @@ def mce_state(run, con, now):
     """Machine checks among the kept events, or None while the kernel log
     is not being read (then zero would be a guess)."""
     data = _cached_mce(run)
-    if not data or not data['ok'] or not 0 <= now - data['ts'] <= 2 * MCE_EVERY:
+    if not data or not data['ok'] or not fresh(now, data['ts'], 2 * MCE_EVERY):
         return None
     try:
         rows = con.execute("SELECT ts, type, msg FROM events WHERE type IN ('system_mce', 'system_mce_uc')"

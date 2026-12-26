@@ -181,6 +181,22 @@ assert {a['name'] for a in w['apps']} == {'Fresh', 'Tiny'}
 assert (t / 'run/proc.live').stat().st_mode & 0o077 == 0
 PY
 check_eq "live: latest tick drives processes and apps without rewriting history" 0 "$?"
+# A tick that starts just after the window script read its clock is stamped
+# a second ahead of it. That is the newest sample, not a stale one.
+restamp() {
+  python3 -I -c 'import json, sys, time
+d = json.load(open(sys.argv[1]))
+d["ts"] = int(time.time()) + int(sys.argv[2])
+json.dump(d, open(sys.argv[1], "w"))' "$T/run/proc.live" "$1"
+}
+shown() { python3 -I -c 'import json,sys; w=json.load(sys.stdin); print(len(w["p_list"]), "collector_cpu_ms" in w)' <"$T/window.json"; }
+restamp 2
+window
+check_eq "live: a tick stamped just ahead of the reader's clock is still shown" "2 True" "$(shown)"
+restamp 30
+window
+check_eq "live: a stamp far in the future is not trusted" "0 False" "$(shown)"
+restamp 0
 printf '{"perProcNet":true}\n' >"$T/metrics_prefs.json"
 sqlite3 "$OMCONTROL_DB" "UPDATE proc_history SET procs=json_set(procs,'\$[0].nr',3,'\$[0].nt',4,'\$[0].start',1);"
 window
