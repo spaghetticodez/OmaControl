@@ -96,11 +96,11 @@ temperature alerts are separate and unchanged.
 **CPU errors** (machine checks) are read from the kernel log every five
 minutes with `journalctl -k`, when your user may read it. Each one becomes
 an event with the CPU, the bank and the status word it came with (the
-status word tells one kind of error from another). The Health panel counts the
-corrected ones over the 14 days events are kept; they do not change the
-chip. An uncorrected one turns the chip red and raises one critical
-notification (none when alerts are switched off); clearing its event clears
-the chip. Only the AMD status line the kernel decodes is recognised.
+status word tells one kind of error from another). The Health panel counts
+them over 14 days from its own record, so clearing the Events list does not
+reset the count. Corrected ones do not change the chip. An uncorrected one
+turns the chip red and raises one critical notification (none when alerts
+are switched off); clearing its event calms the chip, the count stays. Only the AMD status line the kernel decodes is recognised.
 `omcontrol status --json` has the counts under `mce`.
 
 The plugin folder also has a command-line tool:

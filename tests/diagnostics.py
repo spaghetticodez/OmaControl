@@ -225,6 +225,7 @@ skew.mkdir()
 (skew / 'mce').write_text(json.dumps({'ts': now + 2, 'last': now, 'ok': True}))
 _c = sqlite3.connect(':memory:')
 _c.execute('create table events(ts, type, msg)')
+_c.execute('create table mce(ts, cpu, bank, status, uncorrected)')
 assert live_cost(skew, now)['collector_cpu_ms'] == 1 and live_cost(skew, now - 4) == {}
 assert len(drive_state(skew, now)) == 1 and drive_state(skew, now - 4) == []
 assert len(_ts(skew, now)) == 1 and _ts(skew, now - 4) == []
@@ -313,7 +314,7 @@ assert sample()['fans'][1] == {'name': 'fan2', 'rpm': 0, 'status': 'stopped', 'c
 (base / 'alert_prefs.json').unlink()
 
 # ---- CPU machine checks: a stub journalctl plays the kernel log
-from diagnostics import mce_state, refresh_mce
+from diagnostics import mce_state, record_minute, refresh_mce
 jstub, jlog, jcalls = base / 'journalctl', base / 'kernel.log', base / 'journalctl.calls'
 jstub.write_text(f"""#!/bin/sh
 printf '%s\\n' "$*" >>'{jcalls}'
@@ -323,66 +324,90 @@ case "$*" in
 esac
 """)
 jstub.chmod(0o700)
-def mc(t, status='9c20000006060011', cpu=17, bank=1):
+CE, UC = '9c20000006060011', 'bc20000006060011'
+def mc(t, status=CE, cpu=17, bank=1):
     return (f'{t}.947146 host kernel: [Hardware Error]: CPU:{cpu} (19:61:2) '
             f'MC{bank}_STATUS[-|CE|MiscV|AddrV|-|-|SyndV|-|-|-]: 0x{status}\n')
+# Older than is kept, in the future, or not a decoded status line: not ours.
 noise = (f'{now}.1 host kernel: [Hardware Error]: Error Addr: 0x000055d7e1863000\n'
-         f'{now}.2 host kernel: user said MC1_STATUS[x]: 0xzz\n' + mc(now - 2000) + mc(now + 9000))
-mrun, shouted = base / 'mce-run', []
+         f'{now}.2 host kernel: user said MC1_STATUS[x]: 0xzz\n' + mc(now - 1209600 - 5) + mc(now + 9000))
+mrun = base / 'mce-run'
 mrun.mkdir()
-def mce(t, run=mrun, journalctl=jstub):
-    events = []
-    refresh_mce(run, t, now - 500, lambda *e: events.append(e), journalctl=str(journalctl),
-                notify=lambda title, msg: shouted.append((title, msg)))
-    return events
-jlog.write_text(noise + mc(now - 100))
-# Before this boot, in the future, or not a decoded status line: not ours.
-assert mce(now) == [(now - 100, 'system_mce', 'Corrected CPU error · CPU17 · bank 1 · 0x9c20000006060011')] and shouted == []
-assert f'--since=@{now - 500}' in jcalls.read_text()
+jlog.write_text(noise + mc(now - 100) + mc(now - 90000))
+got = refresh_mce(mrun, now, journalctl=str(jstub))
+assert [(e['ts'], e['cpu'], e['bank'], e['status'], e['uncorrected']) for e in got] == [
+    (now - 90000, 17, 1, CE, False), (now - 100, 17, 1, CE, False)], got
+assert f'--since=@{now - 1209600} ' in jcalls.read_text()                      # everything kept, whatever was seen before
 n = len(jcalls.read_text().splitlines())
-assert mce(now + 299) == [] and len(jcalls.read_text().splitlines()) == n      # not asked again for five minutes
-assert mce(now + 300) == []                                                    # the same line: said once
-assert f'--since=@{now - 99}' in jcalls.read_text().splitlines()[-1]
-jlog.write_text(noise + mc(now - 100) + mc(now + 400, 'bc20000006060011', cpu=3, bank=5) + mc(now + 350, 'dc200000060f0859'))
-assert mce(now + 600) == [(now + 350, 'system_mce', 'Corrected CPU error · CPU17 · bank 1 · 0xdc200000060f0859'),
-                          (now + 400, 'system_mce_uc', 'Uncorrected CPU error · CPU3 · bank 5 · 0xbc20000006060011')]
-assert shouted == [('CPU error', 'Uncorrected CPU error · CPU3 · bank 5 · 0xbc20000006060011')]      # only the uncorrected one
-(base / 'alert_prefs.json').write_text('{"enabled": false}')
-os.environ['OMCONTROL_ALERT_PREFS'] = str(base / 'alert_prefs.json')
-jlog.write_text(mc(now + 700, 'bc20000006060011'))
-assert len(mce(now + 900)) == 1 and len(shouted) == 1                           # alerts off: logged, no pop-up
-del os.environ['OMCONTROL_ALERT_PREFS']
-(base / 'alert_prefs.json').unlink()
-mcon = sqlite3.connect(':memory:')
-mcon.execute('create table events(ts, type, msg)')
-assert mce_state(mrun, mcon, now + 900) == {'corrected': 0, 'uncorrected': 0, 'day': 0}    # read, nothing kept
-mcon.executemany('insert into events values (?,?,?)', [
-    (now - 1209600, 'system_mce', 'Corrected CPU error · CPU1 · bank 1'),       # as old as events get: gone
-    (now - 90000, 'system_mce', 'Corrected CPU error · CPU17 · bank 1'),
-    (now + 350, 'system_mce', 'Corrected CPU error · CPU17 · bank 1'),          # logged before the status word was kept
-    (now + 400, 'system_mce_uc', 'Uncorrected CPU error · CPU3 · bank 5 · 0xbc20000006060011'),
-    (now + 450, 'system_boot', 'System booted')])
-assert mce_state(mrun, mcon, now + 900) == {'corrected': 2, 'uncorrected': 1, 'day': 1, 'last_ts': now + 400,
-                                            'last': 'CPU3 · bank 5'}, mce_state(mrun, mcon, now + 900)
-mcon.execute("delete from events where type = 'system_mce_uc'")
-assert mce_state(mrun, mcon, now + 900)['last'] == 'CPU17 · bank 1'               # an older event without one still reads
-assert mce_state(mrun, mcon, now + 900 + 600) is not None and mce_state(mrun, mcon, now + 900 + 601) is None   # stale
+assert refresh_mce(mrun, now + 299, journalctl=str(jstub)) is None and len(jcalls.read_text().splitlines()) == n
+assert refresh_mce(mrun, now + 300, journalctl=str(jstub)) is not None
 blind = base / 'mce-blind'
 blind.mkdir()
-assert mce(now, run=blind, journalctl=base / 'missing') == [] and mce_state(blind, mcon, now) is None   # no journalctl: no claim
+mdb = base / 'mce.db'
+mcon = sqlite3.connect(mdb)
+mcon.execute('create table events(id integer primary key, ts, type, app, publisher, msg, read)')
+mcon.commit()
+assert refresh_mce(blind, now, journalctl=str(base / 'missing')) is None and mce_state(blind, mcon, now) is None
 assert mce_state(base / 'nowhere', mcon, now) is None
-# End to end: the minute pass logs it once, also when the run dir was lost (logging in again).
+assert mce_state(mrun, mcon, now + 300) is None                                 # read, but nothing stored yet: no claim
+# The minute pass stores them in their own table and logs each one once.
+shouted, saved = [], {k: os.environ.get(k) for k in ('OMCONTROL_RUN_DIR', 'OMC_JOURNALCTL', 'OMCONTROL_ALERT_PREFS')}
+def minute(t):
+    (mrun / 'mce').unlink(missing_ok=True)                                      # as after logging in again
+    os.environ.update(OMCONTROL_RUN_DIR=str(mrun), OMC_JOURNALCTL=str(jstub))
+    record_minute(str(mdb), t, {'cpu': 0, 'mem': 0, 'io': 0}, gap=0, boot=now - 500, log=str(base / 'no.log'),
+                  notify=lambda title, msg: shouted.append((title, msg)))
+    return mcon.execute("select ts, type, msg from events where type glob 'system_mce*' order by ts").fetchall()
+two = [(now - 90000, 'system_mce', f'Corrected CPU error · CPU17 · bank 1 · 0x{CE}'),
+       (now - 100, 'system_mce', f'Corrected CPU error · CPU17 · bank 1 · 0x{CE}')]
+assert minute(now) == two and shouted == []                                     # also the ones from before this boot
+assert mce_state(mrun, mcon, now) == {'corrected': 2, 'uncorrected': 0, 'unacked': 0, 'day': 1,
+                                      'last_ts': now - 100, 'last': 'CPU17 · bank 1'}, mce_state(mrun, mcon, now)
+assert minute(now + 300) == two                                                 # read again: not logged again
+mcon.execute('delete from events')                                              # the user clears the Events list
+mcon.commit()
+assert minute(now + 600) == []                                                  # not logged again either,
+assert mce_state(mrun, mcon, now + 600)['corrected'] == 2                       # and the count is still there
+jlog.write_text(noise + mc(now - 100) + mc(now - 90000) + mc(now + 650, UC, cpu=3, bank=5) + mc(now - 5000, UC, cpu=4, bank=2))
+assert [r[1:] for r in minute(now + 700)] == [('system_mce_uc', f'Uncorrected CPU error · CPU4 · bank 2 · 0x{UC}'),
+                                              ('system_mce_uc', f'Uncorrected CPU error · CPU3 · bank 5 · 0x{UC}')]
+assert shouted == [('CPU error', f'Uncorrected CPU error · CPU3 · bank 5 · 0x{UC}')]   # the one that just happened
+state = mce_state(mrun, mcon, now + 700)
+assert (state['corrected'], state['uncorrected'], state['unacked'], state['last']) == (2, 2, 2, 'CPU3 · bank 5'), state
+(base / 'alert_prefs.json').write_text('{"enabled": false}')
+os.environ['OMCONTROL_ALERT_PREFS'] = str(base / 'alert_prefs.json')
+jlog.write_text(mc(now + 1100, UC, cpu=5))
+assert len(minute(now + 1200)) == 3 and len(shouted) == 1                       # alerts off: logged, no pop-up
+(base / 'alert_prefs.json').unlink()
+mcon.execute('delete from events')
+mcon.commit()
+state = mce_state(mrun, mcon, now + 1200)
+assert (state['uncorrected'], state['unacked']) == (3, 0), state               # cleared: acknowledged, still counted
+assert mce_state(mrun, mcon, now + 1200 + 600) is not None and mce_state(mrun, mcon, now + 1200 + 601) is None   # stale
+jlog.write_text('')
+minute(now + 1209600 + 700)                                                     # 14 days on: only the last one is left
+assert mcon.execute('select count(*) from mce').fetchone()[0] == 1
+for k, v in saved.items():
+    os.environ.pop(k, None) if v is None else os.environ.__setitem__(k, v)
+# End to end: logged once, also when the run dir was lost; clearing events keeps the count.
 assert sample()['mce'] is None
 env['OMC_JOURNALCTL'] = str(jstub)
-jlog.write_text(mc(int(time.time()) + 2))                                      # boot time unknown here: only what is new
-(base / 'run/mce').unlink()
+jlog.write_text(mc(int(time.time()) - 5))
+(base / 'run/mce').unlink(missing_ok=True)
 tick()
 (base / 'run/mce').unlink()
 tick()
-assert [r[:2] for r in markers() if r[0] == 'system_mce'] == [('system_mce', 'Corrected CPU error · CPU17 · bank 1 · 0x9c20000006060011')], markers()
+assert [r[:2] for r in markers() if r[0] == 'system_mce'] == [('system_mce', f'Corrected CPU error · CPU17 · bank 1 · 0x{CE}')], markers()
 got = sample()['mce']
 assert (got['corrected'], got['uncorrected'], got['day'], got['last']) == (1, 0, 1, 'CPU17 · bank 1'), got
 assert json.loads(sp.check_output([root / 'omcontrol', 'status', '--json'], env=env))['mce']['corrected'] == 1
+kept = con.execute("select ts, type, msg from events where type glob 'system_*'").fetchall()
+sp.check_call(sh + [root / 'backend/events.sh', 'clear'], env=env, stdout=sp.DEVNULL)
+(base / 'run/mce').unlink()
+tick()
+assert sample()['mce']['corrected'] == 1 and not [r for r in markers() if r[0] == 'system_mce']
+con.executemany("insert into events(ts, type, app, publisher, msg, read) values (?, ?, '', '', ?, 1)", kept)
+con.commit()
 
 # ---- temperatures: the hottest sensor per kind of part, and the part's own alarms
 from diagnostics import refresh_temps, temp_state

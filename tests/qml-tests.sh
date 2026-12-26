@@ -358,9 +358,12 @@ const errs = {fans: healthy.fans, mce: {corrected: 3, uncorrected: 0, day: 1, la
 assert.equal(hs(errs), 'ok|Health · OK');                                      // corrected ones are counted, not flagged
 assert.deepEqual([...rows(errs)].slice(3), ['# CPU errors', 'Corrected=3 in 14 days · 1 in 24 h/ok', 'Last=25 Dec 16:05 · CPU17 · bank 1/ok']);
 assert.equal(rows({mce: {corrected: 2, uncorrected: 0, day: 0, last_ts: at, last: ''}})[1], 'Corrected=2 in 14 days/ok');
-const fatal = {fans: crit.fans, drives: dying.drives, mce: {corrected: 3, uncorrected: 1, day: 1, last_ts: at, last: 'CPU3 · bank 5'}};
+const fatal = {fans: crit.fans, drives: dying.drives, mce: {corrected: 3, uncorrected: 1, unacked: 1, day: 1, last_ts: at, last: 'CPU3 · bank 5'}};
 assert.equal(hs(fatal), 'danger|CPU error · 1 uncorrected');                    // outranks everything else
 assert.ok(rows(fatal).includes('Uncorrected=1 in 14 days/danger'));
+const acked = {mce: {corrected: 3, uncorrected: 1, unacked: 0, day: 0, last_ts: at, last: 'CPU3 · bank 5'}};
+assert.equal(hs(acked), 'ok|Health · OK');                                     // its event was cleared: chip calm,
+assert.ok(rows(acked).includes('Uncorrected=1 in 14 days/danger'));            // the count stays
 assert.deepEqual([...rows({mce: null})], []);
 const t = (name, c, status) => ({name, c, status: status || 'ok'});
 const th = list => { const s = Model.thermalSummary(list); return s.level + '|' + s.text; };

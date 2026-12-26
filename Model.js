@@ -446,7 +446,8 @@ function healthSummary(sample) {
                                      : "none in 14 days" })
     if (mce.uncorrected) {
       rows.push({ name: "Uncorrected", value: mce.uncorrected + " in 14 days", level: "danger" })
-      cs = { text: "CPU error · " + mce.uncorrected + " uncorrected", level: "danger" }
+      // The chip stays red until the event is cleared; the count stays.
+      if (mce.unacked) cs = { text: "CPU error · " + mce.unacked + " uncorrected", level: "danger" }
     }
     if (typeof mce.last_ts === "number")
       rows.push({ name: "Last", value: shortTime(mce.last_ts) + (mce.last ? " · " + mce.last : ""), level: "ok" })
