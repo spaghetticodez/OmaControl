@@ -255,6 +255,19 @@ function alertReason(data) {
   return reasons.join(", ")
 }
 
+// ---- one line for an event row. Most messages already end with the app's
+// name ("App closed: qs"); lead with the name once instead of twice.
+
+function eventLine(app, msg) {
+  app = app || ""
+  msg = msg || ""
+  if (!app) return msg
+  var tail = ": " + app
+  if (msg.length > tail.length && msg.slice(-tail.length) === tail) return app + " — " + msg.slice(0, -tail.length)
+  if (msg.indexOf(app) >= 0) return msg
+  return app + " — " + msg
+}
+
 // ---- chart ceiling: a percentage that stays low gets a closer scale, so 2%
 // is a visible line and not a flat one at the bottom of 0-100.
 

@@ -69,6 +69,16 @@ check_run "hints: how-to text only while the pointer is on the chart or the proc
        /"Running processes" \+ \(paneHover.hovered \? " · click a row/ { pane = 1 }
        /HoverHandler \{ id: paneHover \}/ { handler = 1 }
        END { exit !(chart && alias && pane && handler) }' "$window"
+check_run "events: actions sit apart from the filters, fit their text, and clearing everything takes two clicks" \
+  awk '/label: "\\uf00c  Mark all read"/ { mark = 1 }
+       /label: armed \? "\\uf00d  Click again to clear all" : "\\uf00d  Clear all"/ { label = 1 }
+       /if \(!armed\) \{ armed = true; return \}/ { arm = 1 }
+       /Timer \{ interval: 4000; running: clearAllPill.armed; onTriggered: clearAllPill.armed = false \}/ { disarm = 1 }
+       /function onActiveTabChanged\(\) \{ clearAllPill.armed = false \}/ { tab = 1 }
+       /width: Style.space\((112|84)\)/ { fixed = 1 }
+       /text: Model.eventLine\(event.app, event.msg\)/ { line = 1 }
+       /color: evr.labelColor/ { contrast++ }
+       END { exit !(mark && label && arm && disarm && tab && !fixed && line && contrast == 2) }' "$window"
 check_run "processes: one row per program in the live list and at a past moment; the chart scale follows the data" \
   awk '/out = Model.groupProcs\(out\)/ { live = 1 }
        /return Model.groupProcs\(out\)/ { past = 1 }
@@ -401,6 +411,13 @@ assert.equal(hs({temps: warm.temps, fans: pumpDead.fans, drives: oldDrive.drives
 assert.equal(hs({temps: warm.temps, fans: crit.fans}), 'danger|Fan stopped · Pump');
 assert.equal(rows({fans: healthy.fans, temps: warm.temps, drives: healthy.drives})[3], '# Temperatures');
 assert.deepEqual([...rows({mce: {}})], []);
+assert.equal(Model.eventLine('qs', 'App closed: qs'), 'qs — App closed');
+assert.equal(Model.eventLine('colab', 'App started: colab'), 'colab — App started');
+assert.equal(Model.eventLine('Firefox', 'Firefox started using the microphone'), 'Firefox started using the microphone');
+assert.equal(Model.eventLine('steam', 'Blocked from launching'), 'steam — Blocked from launching');
+assert.equal(Model.eventLine('', 'System booted'), 'System booted');
+assert.equal(Model.eventLine('x', ': x'), ': x');
+assert.equal(Model.eventLine(undefined, undefined), '');
 assert.equal(Model.chartCeiling(100, 2), 10);        // CPU idling: a 0-10 scale
 assert.equal(Model.chartCeiling(100, 8.6), 10);
 assert.equal(Model.chartCeiling(100, 9), 25);

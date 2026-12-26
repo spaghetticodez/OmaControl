@@ -2471,19 +2471,36 @@ PanelWindow {
             OMCPill { label: "Permissions"; active: root.eventFilter === "permission"; onChosen: root.eventFilter = "permission" }
             OMCPill { label: "Security"; active: root.eventFilter === "security"; onChosen: root.eventFilter = "security" }
             OMCPill { label: "User"; active: root.eventFilter === "user"; onChosen: root.eventFilter = "user" }
-            Item { width: Style.space(6); height: 1 }
+          }
+          Row {
+            anchors.top: parent.top
+            anchors.right: parent.right
+            spacing: Style.space(8)
             OMCPill {
               visible: root.eventBadge > 0
-              width: Style.space(112)
-              label: "\uf053  Mark all read"
-              active: true
+              label: "\uf00c  Mark all read"
+              active: false
               onChosen: { root.markAllEventsRead(); root.eventBadge = 0; root.computeEvents() }
             }
             OMCPill {
-              width: Style.space(84)
-              label: "\uf00d  Clear"
+              id: clearAllPill
+              // Everything goes, with no undo: the first click only arms it.
+              property bool armed: false
+              label: armed ? "\uf00d  Click again to clear all" : "\uf00d  Clear all"
+              pillColor: root.urgent
+              idleColor: armed ? root.urgent : root.dim1
               active: false
-              onChosen: { root.clearEvents() }
+              onChosen: {
+                if (!armed) { armed = true; return }
+                armed = false
+                root.clearEvents()
+              }
+              Timer { interval: 4000; running: clearAllPill.armed; onTriggered: clearAllPill.armed = false }
+              Connections {
+                target: root
+                function onActiveTabChanged() { clearAllPill.armed = false }
+                function onOpenChanged() { clearAllPill.armed = false }
+              }
             }
           }
 
@@ -2523,12 +2540,14 @@ PanelWindow {
           }
 
           Text {
+            textFormat: Text.PlainText
             id: eventsTitle
             anchors.top: eventSearchBar.bottom
             anchors.topMargin: Style.space(4)
             anchors.left: parent.left
             anchors.right: parent.right
-            text: "Persistent history · click any row for full details and actions"
+            text: (root.filteredEvents || []).length + ((root.filteredEvents || []).length === 1 ? " event" : " events")
+                  + " · kept for 14 days · click a row for details"
             color: root.dim1
             font.family: root.contentFontFamily
             font.pixelSize: Style.font.caption
@@ -3891,6 +3910,8 @@ PanelWindow {
       return (k || "Event").toUpperCase()
     }
     readonly property color typed: root.eventTypeColor(event.kind || "")
+    // The neutral kinds (an exit) are grey on a tinted row: too faint to read as a label.
+    readonly property color labelColor: Model.eventRole(event.kind || "") === "neutral" ? root.dim1 : evr.typed
     readonly property string icon: root.eventIcon(event.kind || "")
     property bool actionOpen: false
     property bool hovered: false
@@ -3936,7 +3957,7 @@ PanelWindow {
       height: Style.space(20)
       horizontalAlignment: Text.AlignHCenter
       text: evr.icon
-      color: evr.typed
+      color: evr.labelColor
       font.family: root.contentFontFamily
       font.pixelSize: Style.font.caption
     }
@@ -3948,12 +3969,12 @@ PanelWindow {
       width: Style.space(56)
       height: Style.space(15)
       radius: Style.space(8)
-      color: Qt.rgba(evr.typed.r, evr.typed.g, evr.typed.b, 0.15)
+      color: Qt.rgba(evr.labelColor.r, evr.labelColor.g, evr.labelColor.b, 0.15)
       Text {
         textFormat: Text.PlainText
         anchors.centerIn: parent
         text: evr.kindLabel
-        color: evr.typed
+        color: evr.labelColor
         font.family: root.contentFontFamily
         font.pixelSize: Style.font.caption
         font.bold: true
@@ -3969,7 +3990,7 @@ PanelWindow {
       height: Style.space(20)
       verticalAlignment: Text.AlignVCenter
       textFormat: Text.PlainText
-      text: (hasApp ? (event.app + " — ") : "") + (event.msg || "")
+      text: Model.eventLine(event.app, event.msg)
       color: root.fg
       font.family: root.contentFontFamily
       font.pixelSize: Style.font.caption
