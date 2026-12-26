@@ -54,6 +54,21 @@ check_run "health: one chip carries fans, drives and collector cost; its panel o
        /drivesLine|fansLine|"Collector · /{ old = 1 }
        END { exit !(summary && toggle && colour && panel && rows && fits && scrolls && esc && other && reset == 2 && !old) }' "$window"
 
+check_run "health panel: dimmed backdrop, a status dot and a stripe per row" \
+  awk '/id: healthPopup/ { inside = 1 }
+       inside && /color: Qt.rgba\(0, 0, 0, 0.3\)/ { dim = 1 }
+       /readonly property color levelColor: modelData.level === "danger" \? root.urgent/ { level = 1 }
+       /id: hpDot/ { dot = 1 }
+       /color: hpRow.levelColor/ { coloured = 1 }
+       /visible: !hpRow.head && hpRow.index % 2 === 0/ { stripe = 1 }
+       /anchors.left: hpDot.right/ { after = 1 }
+       END { exit !(dim && level && dot && coloured && stripe && after) }' "$window"
+check_run "hints: how-to text only while the pointer is on the chart or the process pane" \
+  awk '/: !graph.pointerInside \? ""/ { chart = 1 }
+       /readonly property alias pointerInside: hgMouse.containsMouse/ { alias = 1 }
+       /"Running processes" \+ \(paneHover.hovered \? " · click a row/ { pane = 1 }
+       /HoverHandler \{ id: paneHover \}/ { handler = 1 }
+       END { exit !(chart && alias && pane && handler) }' "$window"
 check_run "bar: a health problem marks the widget, amber or red, and is named in the tooltip" \
   awk '/readonly property var health: Model.barHealth\(lastData\)/ { read = 1 }
        /var icon = \(alert \|\| stale \|\| health.level !== ""\)/ { icon = 1 }

@@ -1583,6 +1583,7 @@ PanelWindow {
             anchors.right: parent.right
             text: root.selMetric.indexOf("psi_") === 0
                   ? root.rangeMetricLabel(root.selMetric) + " · time with at least one task waiting · 10s average sampled once a minute · system-wide only"
+                  : !graph.pointerInside ? ""   // how-to only while the pointer is on the chart
                   : "drag a range to see what used it (popup, ranked by the selected pill) · wheel to zoom · drag when zoomed to pan · double-click reset · click a point for that moment's processes"
             color: root.dim2
             font.family: root.contentFontFamily
@@ -1722,6 +1723,8 @@ PanelWindow {
               }
             }
 
+            HoverHandler { id: paneHover }
+
             Text {
               textFormat: Text.PlainText
               id: paneTitle
@@ -1735,7 +1738,7 @@ PanelWindow {
                       : root.selMetric === "disk"
                         ? "Disk I/O at " + root.fmtTime(root.drillTs) + " · ranked by I/O · click the chart elsewhere to change the moment"
                         : "Processes at " + root.fmtTime(root.drillTs) + " · click the chart elsewhere to change the moment")
-                  : "Running processes · click a row for details & actions · NET column = live transfer per process"
+                  : "Running processes" + (paneHover.hovered ? " · click a row for details & actions · NET column = live transfer per process" : "")
               color: root.dim1
               font.family: root.contentFontFamily
               font.pixelSize: Style.font.caption
@@ -1802,6 +1805,12 @@ PanelWindow {
             anchors.fill: parent
             z: 150
 
+            // Dims the page so the panel reads as a popup over it.
+            Rectangle {
+              anchors.fill: parent
+              color: Qt.rgba(0, 0, 0, 0.3)
+            }
+
             MouseArea {
               anchors.fill: parent
               hoverEnabled: false
@@ -1817,7 +1826,7 @@ PanelWindow {
             Rectangle {
               anchors.right: parent.right
               y: healthChip.y + healthChip.height + Style.space(6)
-              width: Math.min(parent.width, Style.space(360))
+              width: Math.min(parent.width, Style.space(380))
               // As tall as its rows, or as the page allows; then it scrolls.
               height: Math.min(hpCol.height + Style.space(24), parent.height - y)
               radius: Style.space(14)
@@ -1846,9 +1855,29 @@ PanelWindow {
                     delegate: Item {
                       id: hpRow
                       required property var modelData
+                      required property int index
                       readonly property bool head: !!modelData.head
+                      readonly property color levelColor: modelData.level === "danger" ? root.urgent
+                                                        : modelData.level === "warn" ? root.warn : root.ok
                       width: hpCol.width
                       height: Style.space(hpRow.head ? 26 : 20)
+                      Rectangle {
+                        visible: !hpRow.head && hpRow.index % 2 === 0
+                        anchors.fill: parent
+                        radius: Style.space(4)
+                        color: Qt.rgba(root.fg.r, root.fg.g, root.fg.b, 0.045)
+                      }
+                      Rectangle {
+                        id: hpDot
+                        visible: !hpRow.head
+                        anchors.left: parent.left
+                        anchors.leftMargin: Style.space(4)
+                        anchors.verticalCenter: parent.verticalCenter
+                        width: Style.space(6)
+                        height: width
+                        radius: width / 2
+                        color: hpRow.levelColor
+                      }
                       Text {
                         textFormat: Text.PlainText
                         visible: hpRow.head
@@ -1865,7 +1894,8 @@ PanelWindow {
                         textFormat: Text.PlainText
                         id: hpName
                         visible: !hpRow.head
-                        anchors.left: parent.left
+                        anchors.left: hpDot.right
+                        anchors.leftMargin: Style.space(8)
                         anchors.verticalCenter: parent.verticalCenter
                         width: Math.min(implicitWidth, parent.width * 0.5)
                         text: hpRow.modelData.name || ""
@@ -1880,6 +1910,7 @@ PanelWindow {
                         anchors.left: hpName.right
                         anchors.leftMargin: Style.space(8)
                         anchors.right: parent.right
+                        anchors.rightMargin: Style.space(4)
                         anchors.verticalCenter: parent.verticalCenter
                         horizontalAlignment: Text.AlignRight
                         text: hpRow.modelData.value || ""
@@ -6203,8 +6234,10 @@ PanelWindow {
     property real pillW: 0
     property real pillH: 0
     signal rangeSelected(real t1, real t2)
+    readonly property alias pointerInside: hgMouse.containsMouse
 
     MouseArea {
+      id: hgMouse
       anchors.fill: parent
       hoverEnabled: true
       acceptedButtons: Qt.LeftButton
