@@ -69,6 +69,12 @@ check_run "hints: how-to text only while the pointer is on the chart or the proc
        /"Running processes" \+ \(paneHover.hovered \? " · click a row/ { pane = 1 }
        /HoverHandler \{ id: paneHover \}/ { handler = 1 }
        END { exit !(chart && alias && pane && handler) }' "$window"
+check_run "events: the badge and a row's unread look use the same rule" \
+  awk '/if \(root.eventUnread\(ev\[j\]\)\) unread\+\+/ { badge = 1 }
+       /readonly property bool unread: root.eventUnread\(event\)/ { row = 1 }
+       /return Model.eventUnread\(ev, root.alertPrefs.enabled, sens \? root.alertMode\(sens\) : ""\)/ { rule = 1 }
+       /unread: !\(event.read\)/ { old = 1 }
+       END { exit !(badge && row && rule && !old) }' "$window"
 check_run "events: actions sit apart from the filters, fit their text, and clearing everything takes two clicks" \
   awk '/label: "\\uf00c  Mark all read"/ { mark = 1 }
        /label: armed \? "\\uf00d  Click again to clear all" : "\\uf00d  Clear all"/ { label = 1 }
@@ -411,6 +417,13 @@ assert.equal(hs({temps: warm.temps, fans: pumpDead.fans, drives: oldDrive.drives
 assert.equal(hs({temps: warm.temps, fans: crit.fans}), 'danger|Fan stopped · Pump');
 assert.equal(rows({fans: healthy.fans, temps: warm.temps, drives: healthy.drives})[3], '# Temperatures');
 assert.deepEqual([...rows({mce: {}})], []);
+assert.equal(Model.eventUnread({read: 0}, true, 'notify'), true);
+assert.equal(Model.eventUnread({read: 0}, true, ''), true);             // a kind without an alert setting (a spike)
+assert.equal(Model.eventUnread({read: 0}, undefined, 'toast'), true);   // prefs not loaded yet: alerts default on
+assert.equal(Model.eventUnread({read: 0}, true, 'none'), false);        // muted kind: logged, never "unread"
+assert.equal(Model.eventUnread({read: 0}, false, 'notify'), false);     // alerts off
+assert.equal(Model.eventUnread({read: 1}, true, 'notify'), false);
+assert.equal(Model.eventUnread(null, true, 'notify'), false);
 assert.equal(Model.eventLine('qs', 'App closed: qs'), 'qs — App closed');
 assert.equal(Model.eventLine('colab', 'App started: colab'), 'colab — App started');
 assert.equal(Model.eventLine('Firefox', 'Firefox started using the microphone'), 'Firefox started using the microphone');

@@ -255,6 +255,15 @@ function alertReason(data) {
   return reasons.join(", ")
 }
 
+// ---- unread: one rule for the Events badge and for a row's unread look.
+// `mode` is the alert mode of the event's kind ("" when it has none). A
+// kind the user set to "none", or everything while alerts are off, is
+// logged but never asks for attention.
+
+function eventUnread(ev, alertsOn, mode) {
+  return !!ev && !ev.read && alertsOn !== false && mode !== "none"
+}
+
 // ---- one line for an event row. Most messages already end with the app's
 // name ("App closed: qs"); lead with the name once instead of twice.
 

@@ -839,13 +839,14 @@ PanelWindow {
     root.alertBadge = alertsOn ? crit : 0
     var ev = root.sample.events || []
     var unread = 0
-    for (var j = 0; j < ev.length; j++) {
-      if (!alertsOn || ev[j].read) continue
-      var sens = root.sensitivityForKind(ev[j].kind)
-      if (sens && root.alertMode(sens) === "none") continue
-      unread++
-    }
+    for (var j = 0; j < ev.length; j++)
+      if (root.eventUnread(ev[j])) unread++
     root.eventBadge = unread
+  }
+  // The badge and a row's unread look ask the same question.
+  function eventUnread(ev) {
+    var sens = root.sensitivityForKind(ev ? ev.kind : "")
+    return Model.eventUnread(ev, root.alertPrefs.enabled, sens ? root.alertMode(sens) : "")
   }
 
   function appAction(action, name) {
@@ -3888,7 +3889,7 @@ PanelWindow {
     signal disable(string name)
     signal enable(string name)
     signal details(var event)
-    readonly property bool unread: !(event.read)
+    readonly property bool unread: root.eventUnread(event)
     readonly property bool actionsOpen: evr.actionOpen
     readonly property bool hasApp: (event.app || "") !== ""
     readonly property string kindLabel: {
